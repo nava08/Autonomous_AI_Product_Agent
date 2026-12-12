@@ -82,7 +82,8 @@ So the agent never sees more than the person it is working for, and because `app
 | Git branches + PR records in `fix_attempts` | Planned (Stage 3). Real git, **simulated PR platform** |
 | Tickets / notifications | **Simulated** Jira / email / Slack |
 | Follow-ups | **Implemented**: rule-based, manually triggered by an admin |
-| Deployment | Future |
+| React UI (served by FastAPI), evaluation harness | **Implemented** (Stages 6–7) |
+| Deployment | Future (local one-command start: `./run.sh`) |
 
 ## 6. Rules
 1. One agent, 13 tools. The mode comes from the case phase.

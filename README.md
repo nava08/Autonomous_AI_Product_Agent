@@ -1,93 +1,106 @@
-# CredResolve Autonomous AI Product & Engineering Agent
+# CredResolve — Autonomous AI Product & Engineering Agent
 
-Design docs are in [`docs/`](docs/). The build follows `docs/implementation_plan.md`, stage by stage.
+Business and operations users describe a problem in plain language. **One AI agent** works out what is wrong or
+needed, gathers evidence, decides the path, and drives the case to an outcome:
+- **Bugs:** investigate (database, logs, code, API) → fix on a git branch → run all tests → open a PR for an engineer.
+- **Product requirements:** challenge the request → build a structured, honest PRD → PM approval → engineering tickets.
+- **Intended behaviour or config:** explain it with evidence; a PM confirms. Nothing is "fixed".
+- **Ownership:** follow-ups, requester validation, reopening, and an auditable history of every decision.
 
-## Current status: Stages 0–5 complete (UI is Stage 6)
-| Capability | Status |
+Humans make every approval. The AI can propose but never approve, merge or change configuration.
+
+| | |
 |---|---|
-| Health endpoint, React + Vite shell | Implemented |
-| SQLite schema v2 (16 tables) with safety triggers, seed data, append-only audit log and trace | Implemented |
-| Backend RBAC (token → user → role permission check) | Implemented |
-| Agent identity (`authorize_agent`: capability + same case + initiator's case access) | Implemented (used by the tool executor from Stage 2/4) |
-| `workflow.transition()` and trace/evidence validation | Implemented (called by agent tools from Stage 3/4) |
-| Sandbox Collections app (fictional) with 2 reproducible seeded bugs + its own test suite | Implemented (Stage 2) |
-| Safety layer: path guard, layered read-only SQL guard, allow-listed subprocess runner | Implemented (Stage 2) |
-| Tool registry + executor with 5 read-only investigation tools (traced as evidence) | Implemented (Stage 2); not yet called by an LLM (Stage 4) |
-| `attempt_fix`: guarded branch → edit → full tests → PR + engineer approval, or verified rollback; partial-failure handling; auto-escalation after 2 failures | Implemented (Stage 3) |
-| Human PR review (`pr_review.review_pr`): engineer/admin approve → merge, or reject | Implemented as a service function (Stage 3); HTTP endpoint in Stage 5 |
-| **LLM agent loop** (`app/agent/`): one agent, tool calling, per-turn budgets (8 steps, 12 tool calls, 3 per reply, 60k tokens, $0.05), escalation with explanation, DB-built context | Implemented (Stage 4) |
-| OpenRouter adapter (`app/llm/openai_compat.py`) with defensive parsing and ≤2 retries; ReplayProvider for deterministic tests | Implemented (Stage 4); **verified live** on `anthropic/claude-haiku-5.5`, see `docs/llm_verification.md` |
-| Case tools: respond_to_user, record_facts, search_knowledge, classify (bug→config needs PM approval), escalate | Implemented (Stage 4) |
-| API: case/message saved before the agent runs; `agent_status` + `POST /api/cases/{id}/agent/retry`; `GET /api/cases/{id}/trace` (pm/engineer/admin) | Implemented (Stage 4) |
-| Create/list/read cases, post messages | Implemented (messages are **stored only**) |
-| **PRDs** (`app/prd.py`, `tools/prd_tools.py`): versioned sections, requirements R1… with full history, completeness + honesty checks (no invented targets), version-bound PM approval | Implemented (Stage 5) |
-| **Requirement conflicts**: original kept, replacement + both rationales stored, PM decides (author of the change cannot), accepted change → new version needing re-approval | Implemented (Stage 5) |
-| **Approvals** (`app/approvals.py`, `GET /api/approvals`, `POST /api/approvals/{id}/decide`): PRD, conflict, reclassification (S3), PR; role-checked, serialised (BEGIN IMMEDIATE) | Implemented (Stage 5) |
-| **Tickets**: `create_tickets` from the approved current PRD (full coverage, dependencies, no duplicates); `GET/PATCH /api/tickets`; all done → awaiting validation | Implemented (Stage 5) |
-| **PRD read API**: `GET /api/cases/{id}/prd` (sections, requirement history, conflict records, versions, approvals), `…/prd/versions/{v}` | Implemented (Stage 5) |
-| **Requester validation**: `POST /api/cases/{id}/validation` (`confirm_resolved`, `report_unresolved`, `reopen`); 2nd unresolved report escalates | Implemented (Stage 5) |
-| **Follow-ups** (rules, no LLM, no scheduler): `POST /api/admin/run-followups` (pending approvals, blocked/overdue tickets, awaiting validation, all-done cases), de-duplicated | Implemented (Stage 5) |
-| Frontend screens | Planned (Stage 6) |
-| Demo login | Simulated: fixed demo tokens `tok-<username>`, exposed by `/api/demo/users` only when `DEMO_MODE=true` |
+| Stack | Python 3.11+ / FastAPI / SQLite (plain SQL) · React + Vite (no UI libraries) · OpenRouter (OpenAI-compatible) |
+| Model | `anthropic/claude-haiku-5.5`, verified live (`docs/llm_verification.md`) |
+| Tests | 424 backend tests (incl. all five scenarios in replay mode) + 11 browser tests against the real server |
+| Docs | `docs/`: architecture, data model, agent workflow, decision log, evaluation, limitations, demo script |
 
-## LLM configuration (OpenRouter)
-Settings live in **`.env` in the project root** (`credresolve-agent/.env`). Git ignores it (`.env`, `.env.*`); only the template `.env.example` is committed.
+## Quick start (one command)
+Requirements: Python 3.11+, Node 18+, git.
+```bash
+./run.sh --demo          # installs deps, builds the UI, seeds the 5 demo scenarios, serves everything on :8000
+# open http://localhost:8000 and pick a user
+```
+`./run.sh` without `--demo` keeps your existing data. Manual steps:
+```bash
+cd backend && pip install -r requirements.txt
+cd ../frontend && npm install && npm run build      # FastAPI serves frontend/dist
+cd ../backend && python -m scripts.seed_demo        # or: python -m app.seed --reset (empty seed data)
+uvicorn app.main:app --port 8000
+```
+For UI development, use `npm run dev` in `frontend/` (port 5173, proxies `/api` to :8000).
 
-| Variable | Value |
+## Connect the real LLM
+Copy `.env.example` to `.env` in the project root, then set `LLM_API_KEY` (your OpenRouter key) and
+`LLM_MODEL=anthropic/claude-haiku-5.5`. Git ignores `.env`; never commit it.
+
+| Check | Command (from `backend/`) |
 |---|---|
-| `LLM_PROVIDER` | `openrouter` |
-| `LLM_BASE_URL` | `https://openrouter.ai/api/v1` (default for openrouter) |
-| `LLM_API_KEY` | **your OpenRouter key: paste it here, in `.env` only** |
-| `LLM_MODEL` | a tool-calling model id from https://openrouter.ai/models?supported_parameters=tools |
-| `LLM_TOOL_CHOICE_REQUIRED` | `true` (set `false` if the chosen model rejects `tool_choice: "required"`) |
-| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS` | `60`, `1500` |
-| `LLM_APP_TITLE`, `LLM_APP_URL` | optional OpenRouter attribution headers |
+| Configuration, without revealing the key | `python -m app.config` |
+| Key, model and one tool call | `python -m scripts.llm_smoke_test` |
+| Agent-loop suitability (two-step tool round trip) | `python -m scripts.llm_verify` |
+| Scenario S2 live (temporary DB, prints PRD + cost) | `python -m scripts.live_scenario_s2` |
+| Full live evaluation | `python -m eval.run_eval --mode live --repeat 3` |
 
-Check it without revealing the key: `cd backend && python -m app.config` (shows `"api_key": "set"` or `"missing"`).
-Live check (3 small requests: key accepted? model listed? one real tool call?): `cd backend && python -m scripts.llm_smoke_test`. Prints `RESULT: PASS/FAIL`; all output is redacted.
-Agent-loop suitability (4 probes through the real adapter, incl. a two-step tool round trip): `python -m scripts.llm_verify`.
-Live scenario S2 on the real model (temporary DB, prints PRD and cost): `python -m scripts.live_scenario_s2`.
-Selected model: `anthropic/claude-haiku-5.5` (tool calling, low cost). Fallback if tool calling proves unreliable: `anthropic/claude-sonnet-5.5`.
-Real environment variables override `.env`. Tests always clear all `LLM_*` variables, so they never use your key.
-**Status:** adapter and agent loop implemented (Stage 4) and verified live: all 4 probes passed (`docs/llm_verification.md`).
+Without a key the app still works: cases and messages are saved, the agent status shows `failed` with the reason,
+and **Retry agent** runs the turn again once a key is configured.
 
-## Run locally
-Requirements: Python 3.11+, Node 18+.
+## Demo walkthrough (after `./run.sh --demo`)
+The seeded cases are marked **[Replay demo]**: their model decisions are scripted so the demo runs without a key.
+New cases you raise use the real model if it's configured.
 
-```bash
-# backend
-cd backend
-pip install -r requirements.txt     # includes python-dotenv
-python -m app.seed --reset          # create runtime/app.db + runtime/sandbox_repo (git) + runtime/sandbox.db
-uvicorn app.main:app --reload       # http://localhost:8000/docs
-
-# frontend (second terminal)
-cd frontend
-npm install
-npm run dev                         # http://localhost:5173
-```
-
-## Tests
-```bash
-cd backend && python -m pytest -q
-```
-
-## Demo users
-| Username | Role | Token |
+| Log in as | Do this | Shows |
 |---|---|---|
-| riya, kiran | requester | `tok-riya`, `tok-kiran` |
-| arjun (PM-A), meera (PM-B) | pm | `tok-arjun`, `tok-meera` |
-| dev | engineer | `tok-dev` |
-| admin | admin | `tok-admin` |
+| **Riya** (requester) | Open "collection dashboard"; raise a new case | S1 conversation: question → evidence → tested fix. Only her own cases. Input is saved even if the LLM is down |
+| **Arjun** (PM) | Approvals & inbox: confirm the 7 PM reclassification; review the CSV/PDF conflict (keep original, with a comment); open the AI-productivity PRD | S3 human approval; S4 conflict with both rationales; S2 PRD with requirements, versions (v1 invented a target → refused → v2 honest) |
+| **Meera** (PM) | Try to accept her own PDF change | The author of a change cannot decide it (backend 403) |
+| **Dev** (engineer) | Approve & merge the S1 and S5 PRs; open the S5 case → Agent trace; Tickets page | Code merges only through a human; failed attempt 1 with its test output and rollback; ticket status updates |
+| **Riya** again | Confirm the dashboard fix, then reopen it with an explanation | Requester validation and reopening, independent of PMs |
+| **Admin** | Run follow-ups (simulate +30 h); reset demo data | Rule-based reminders; fresh start |
 
-## Known limitations (current)
-- **No OS-level isolation for the sandbox — not safe for malicious code.** Sandbox code and its tests run as the backend's OS user, in the backend's Python interpreter. Protection comes from the allow-listed runner (argument lists, no shell, fixed working folder, minimal environment, timeouts), not from a container. Code the agent writes in Stage 3 runs inside `pytest` with those limits. Use a container or a separate user before handling real code.
-- **No network isolation.** Subprocesses aren't blocked from the network; nothing in the allowed commands uses it.
-- **Path check vs file swap race.** A path is resolved and then opened; a symlink swapped in between could escape. Low risk, because only our own code writes to the sandbox.
-- **SQL guard is conservative.** A `;` inside a string literal is rejected. The step budget bounds CPU work, not wall-clock time.
-- **Search is literal text**, not regex (deliberately, to avoid regex denial-of-service).
-- **Trace bounds.** `result_json` keeps at most 50 rows or items and 2,000 characters per string; the LLM may see more than the trace keeps.
-- **Single shared sandbox.** One working copy; concurrent fixes are serialised in Stage 3.
-- **Secret redaction is pattern-based** (key names + `Bearer`/`Basic`/`Token`/`sk-`/`tok-` values); unusual secret formats may slip through.
-- **Fix pipeline:** one sandbox and a process-wide lock, so only one fix or merge runs at a time (single backend process assumed). Code the agent writes runs during the test step; the runner limits it but can't stop it from, e.g., touching files the OS user can write. Merging two PRs that touch the same lines would fail; it's aborted cleanly and the approval stays pending.
-- **An interrupted attempt** (crash) still counts toward the 2-attempt limit.
+A narrated version for the demo video is in `docs/demo_script.md`.
+
+## The five mandatory scenarios
+| # | Scenario | Where it's handled | Proof |
+|---|---|---|---|
+| S1 | Ambiguous bug ("dashboard numbers wrong") | Clarifying question → `query_sandbox_db` + `call_sandbox_api` + `read_file` → evidence-cited classification → `attempt_fix` → PR | `eval` S1, `tests/test_agent_loop.py` |
+| S2 | Ambiguous requirement ("AI for agent productivity") | Problem-first questions, alternatives, PRD; an invented metric target is refused by code | `eval` S2, `tests/test_scenarios_pm.py` |
+| S3 | Wrong initial classification ("no calls after 7 PM") | Evidence (config, logs, policy doc) → `bug→config` only *proposed*; PM decides; no fix offered | `eval` S3, `tests/test_case_tools.py` |
+| S4 | Conflicting stakeholders (CSV vs PDF) | Agreed requirement locked (DB trigger); conflict row with both rationales; author can't decide | `eval` S4, `tests/test_approvals.py` |
+| S5 | Failed autonomous fix | Naive fix fails the suite → verified rollback → revised hypothesis cites the failure → passes (or escalates after 2) | `eval` S5, `tests/test_fix_pipeline.py` |
+
+## Tests and evaluation
+```bash
+cd backend
+python -m pytest -q                      # 424 tests: unit, API, safety, pipeline, agent loop, scenarios (replay)
+python -m pytest ui_tests -q             # 11 browser tests (needs frontend/dist and Chrome/Chromium + playwright)
+python -m eval.run_eval                  # replay evaluation → docs/eval_results_replay.md
+python -m eval.run_eval --mode live --repeat 3   # real model → docs/eval_results_live.md
+```
+
+## What is real, simulated or not built
+| Real | Simulated (clearly labelled) | Not built (see `docs/limitations.md`) |
+|---|---|---|
+| Agent loop, tool calling, OpenRouter integration, RBAC, approvals, PRDs, conflicts, tickets, validation, follow-ups, audit log, trace | The "company systems": a fictional Collections app (real code, git, tests, logs, DB), Jira (tickets table), GitHub PRs (local branches + DB records), email/Slack (in-app notifications), login (demo tokens) | Real CredResolve integrations, OS-level sandbox isolation, deployment/hosting, background scheduler, embeddings search, live-model evaluation results (must be run with a key) |
+
+## Project layout
+```
+backend/app/        FastAPI app: routes/, agent/ (loop, context, prompts), llm/ (OpenRouter adapter, replay),
+                    tools/ (15 agent tools + registry/executor), safety/ (paths, SQL guard, runner),
+                    fix_pipeline.py, pr_review.py, prd.py, approvals.py, validation.py, followups.py, workflow.py, trace.py
+backend/eval/       scenarios (S1–S5, X1–X3), runner, run_eval
+backend/scripts/    seed_demo, llm_smoke_test, llm_verify, live_scenario_s2
+backend/tests/      pytest suite · backend/ui_tests/  Playwright browser tests
+sandbox_template/   the fictional Collections app the agent investigates and fixes
+frontend/src/       React UI (App + pages/)
+docs/               design, decision log, evaluation, limitations, demo script
+```
+
+## Demo users (demo tokens; `/api/demo/users` is disabled with `DEMO_MODE=false`)
+Riya and Kiran (requesters) · Arjun (PM-A) and Meera (PM-B) · Dev (engineer) · Admin.
+
+## Documentation
+`docs/architecture.md` · `docs/agent_workflow.md` · `docs/data_model.md` · `docs/technical_decisions.md` (decision log; index in
+`docs/decision_log.md`) · `docs/evaluation_plan.md` + `docs/eval_results_replay.md` · `docs/llm_verification.md` ·
+`docs/limitations.md` · `docs/demo_script.md` · `docs/requirements.md` · `docs/implementation_plan.md`
