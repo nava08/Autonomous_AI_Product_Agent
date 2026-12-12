@@ -85,7 +85,7 @@ Git and SQLite can't share a transaction, so the pipeline uses **checks → reco
 
 | # | Stage | On failure |
 |---|---|---|
-| 0 | **Checks** (process-wide lock held): case `investigating`; latest classification `bug`; evidence valid and from this case; < 2 attempts; no open PR; `sandbox_dirty` not set; edits valid (1–5, ≤ 5,000 chars, only `collections_app/*.py`, path guard, `old_text` matches **exactly once**, final content computed in memory); sandbox on a clean `main`. Also closes attempts left `in_progress` by a crash (`error/interrupted`) | `FixRejected`: nothing changed, **no attempt row** (a malformed edit doesn't use up the attempt limit); recorded in the trace |
+| 0 | **Checks** (process-wide lock held): case `investigating`; latest classification `bug`; evidence valid and from this case; < 2 attempts; no open PR; `sandbox_dirty` not set; edits valid (1–5, ≤ 5,000 chars, only `collections_app/*.py`, path guard, `old_text` matches **exactly once**, final content computed in memory); sandbox on a clean `main`. Also closes attempts left `in_progress` by a crash (`error/interrupted`): every git step is checked and the result verified (on `main`, clean, branch gone). If recovery fails, `sandbox_dirty=true`, that case is escalated and this and every later fix is rejected; recovery runs in its own transaction so these records survive the rejection | `FixRejected`: nothing changed, **no attempt row** (a malformed edit doesn't use up the attempt limit); recorded in the trace |
 | 1 | **Intent**: `in_progress` attempt row committed | — |
 | 2 | **Branch** `case-<id>-attempt-<n>` | `error/branch` → rollback |
 | 3 | **Edit**: write the precomputed contents, capture the diff | `error/edit` → rollback |
@@ -102,7 +102,7 @@ Git and SQLite can't share a transaction, so the pipeline uses **checks → reco
 
 **Human review** (`app/pr_review.py`, not a tool): the reviewer is loaded from `users` and needs `approval.decide` **and** the approval's role (engineer) or admin.
 - **Approve:** `merge --no-ff`. If the merge fails it's aborted; if recording the approval fails, `main` is reset to the commit before the merge. Then → `awaiting_validation` and the requester is notified.
-- **Reject:** branch deleted, PR closed, → `investigating`.
+- **Reject:** the branch is deleted **first** and the deletion verified. If deletion fails, nothing is recorded and the PR stays open. If recording then fails, the branch is recreated at its old commit. Otherwise: PR closed, → `investigating`.
 
 **Security:** during step 4, agent-written code runs as the backend's OS user, limited only by the safe runner. This is **not OS-level isolation** and is not safe for malicious code; acceptable only for this fictional sandbox.
 

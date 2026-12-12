@@ -77,13 +77,29 @@ def _approve(approval, attempt, case, reviewer, comment) -> dict:
 
 
 def _reject(approval, attempt, reviewer, comment) -> dict:
-    with get_conn() as conn:
-        conn.execute("UPDATE approvals SET status = 'rejected', decided_by = ?, comment = ?, "
-                     "decided_at = datetime('now') WHERE id = ?", (reviewer["id"], comment, approval["id"]))
-        conn.execute("UPDATE fix_attempts SET pr_status = 'rejected', reviewed_by = ?, updated_at = datetime('now') "
-                     "WHERE id = ?", (reviewer["id"], attempt["id"]))
-        transition(conn, approval["case_id"], "investigating", f"PR rejected: {comment or 'no comment'}",
-                   user_actor(reviewer))
-        log_action(conn, user_actor(reviewer), "pr_rejected", {"attempt_id": attempt["id"]}, approval["case_id"])
-    _git("branch", "-D", attempt["branch"])
-    return {"status": "rejected", "branch": attempt["branch"]}
+    """Delete the PR branch FIRST (checked and verified), then record the rejection in one transaction.
+    - Branch deletion fails -> ReviewError; nothing recorded; the PR stays open and consistent.
+    - Recording fails      -> the branch is recreated at its old commit; the PR stays open.
+    So the database never shows a rejected PR whose branch still exists (or the reverse)."""
+    branch = attempt["branch"]
+    sha = _git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").stdout.strip()
+    if not sha:
+        raise ReviewError(f"PR branch {branch} is missing; the sandbox is inconsistent and needs an admin reset")
+    delete = _git("branch", "-D", branch)
+    still_there = _git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+    if delete.returncode != 0 or delete.timed_out or still_there:
+        raise ReviewError(f"could not delete PR branch {branch}; rejection NOT recorded and the PR remains open "
+                          f"({(delete.stderr or delete.stdout).strip()[:200]})")
+    try:
+        with get_conn() as conn:
+            conn.execute("UPDATE approvals SET status = 'rejected', decided_by = ?, comment = ?, "
+                         "decided_at = datetime('now') WHERE id = ?", (reviewer["id"], comment, approval["id"]))
+            conn.execute("UPDATE fix_attempts SET pr_status = 'rejected', reviewed_by = ?, "
+                         "updated_at = datetime('now') WHERE id = ?", (reviewer["id"], attempt["id"]))
+            transition(conn, approval["case_id"], "investigating", f"PR rejected: {comment or 'no comment'}",
+                       user_actor(reviewer))
+            log_action(conn, user_actor(reviewer), "pr_rejected", {"attempt_id": attempt["id"]}, approval["case_id"])
+    except Exception:
+        _git("branch", branch, sha)               # restore the branch so the still-open PR has its code
+        raise
+    return {"status": "rejected", "branch": branch}

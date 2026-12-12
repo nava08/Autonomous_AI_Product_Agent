@@ -82,3 +82,37 @@ def test_db_failure_after_merge_undoes_the_merge(open_pr, monkeypatch):
 def test_agent_has_no_way_to_approve_or_merge():
     assert not {"approve", "merge", "review_pr", "approve_pr", "merge_pr"} & set(TOOLS)
     assert "approval.decide" not in AGENT_PERMISSIONS
+
+
+def test_rejection_with_branch_deletion_failure_records_nothing(open_pr, monkeypatch):
+    from app.safety.runner import RunResult
+    case_id, approval_id, branch = open_pr
+    real = pr_review._git
+
+    def fail_delete(*args):
+        if args[:2] == ("branch", "-D"):
+            return RunResult(returncode=1, stdout="", stderr="cannot lock ref (simulated)", timed_out=False, duration_ms=1)
+        return real(*args)
+    monkeypatch.setattr(pr_review, "_git", fail_delete)
+    with pytest.raises(ReviewError, match="could not delete PR branch.*NOT recorded"):
+        review_pr(approval_id, DEV, "reject", "wrong approach")
+    # Database and git still agree: PR open, branch present, approval pending.
+    assert rows("SELECT status FROM approvals WHERE id = ?", approval_id)[0]["status"] == "pending"
+    assert rows("SELECT pr_status FROM fix_attempts WHERE case_id = ?", case_id)[0]["pr_status"] == "open"
+    assert rows("SELECT status FROM cases WHERE id = ?", case_id)[0]["status"] == "awaiting_approval"
+    assert branch in git("branch", "--list")
+    assert "pr_rejected" not in [r["action"] for r in rows("SELECT action FROM audit_log WHERE case_id = ?", case_id)]
+
+
+def test_rejection_db_failure_restores_the_branch(open_pr, monkeypatch):
+    case_id, approval_id, branch = open_pr
+    sha = git("rev-parse", branch)
+
+    def broken(*a, **k):
+        raise sqlite3.OperationalError("database is locked (simulated)")
+    monkeypatch.setattr(pr_review, "transition", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        review_pr(approval_id, DEV, "reject")
+    assert git("rev-parse", branch) == sha                                   # recreated at the same commit
+    assert rows("SELECT pr_status FROM fix_attempts WHERE case_id = ?", case_id)[0]["pr_status"] == "open"
+    assert rows("SELECT status FROM approvals WHERE id = ?", approval_id)[0]["status"] == "pending"

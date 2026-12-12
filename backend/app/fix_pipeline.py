@@ -28,7 +28,7 @@ from app.safety.paths import PathNotAllowed, safe_path
 from app.safety.runner import run_safe
 from app.tools.base import ToolError
 from app.trace import InvalidEvidence, validate_evidence_refs
-from app.workflow import escalate, notify_role, transition
+from app.workflow import InvalidTransition, escalate, notify_role, transition
 
 FIX_LOCK = threading.Lock()          # one sandbox -> one git operation sequence at a time
 EDITABLE_ROOT = "collections_app"    # config/ needs humans; tests/ must not be changed by the fix they judge
@@ -104,8 +104,12 @@ def attempt_fix(case_id: int, hypothesis: str, edits: list[dict], evidence_refs:
 def _precheck(case_id, hypothesis, edits, evidence_refs) -> Plan:
     if not hypothesis or len(hypothesis.strip()) < 10:
         raise FixRejected("a root-cause hypothesis (at least 10 characters) is required")
+    with get_conn() as conn:                     # own transaction: committed even if we reject below
+        recovery_problems = _recover_interrupted(conn)
+    if recovery_problems:
+        raise FixRejected("recovery of an interrupted fix attempt failed; the sandbox is marked dirty and "
+                          f"an admin must reset it ({recovery_problems})")
     with get_conn() as conn:
-        _recover_interrupted(conn)
         case = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
         if case is None:
             raise FixRejected(f"case {case_id} does not exist")
@@ -182,17 +186,66 @@ def _check_clean_main() -> str:
     return _git("rev-parse", "HEAD").stdout.strip()
 
 
-def _recover_interrupted(conn) -> None:
-    """Attempts left 'in_progress' by an earlier crash are closed as error/interrupted and
-    their branch removed. Safe because FIX_LOCK guarantees no attempt is running now."""
+def _recover_interrupted(conn) -> str:
+    """Close attempts left 'in_progress' by an earlier crash. Safe because FIX_LOCK guarantees
+    no attempt is running now.
+
+    Every git step is checked, and the result is VERIFIED (on main, clean tree, branch gone).
+    Success: attempt -> error/interrupted, rolled_back = 1.
+    Failure: attempt -> error/interrupted, rolled_back = 0; sandbox_dirty = true; that case is
+    escalated; the problems are returned so the caller rejects the new fix.
+    Returns '' when everything is recovered (or nothing needed recovery).
+    """
+    all_problems = []
     for row in conn.execute("SELECT id, case_id, branch FROM fix_attempts WHERE status = 'in_progress'").fetchall():
-        _git("checkout", "-q", "-f", "main")
-        _git("clean", "-fd")
-        if _branch_exists(row["branch"]):
-            _git("branch", "-D", row["branch"])
-        conn.execute("UPDATE fix_attempts SET status = 'error', failure_stage = 'interrupted', "
-                     "updated_at = datetime('now') WHERE id = ?", (row["id"],))
-        log_action(conn, "system", "fix_attempt_recovered", {"attempt_id": row["id"]}, row["case_id"])
+        problems = _restore_clean_main(row["branch"])
+        conn.execute("UPDATE fix_attempts SET status = 'error', failure_stage = 'interrupted', rolled_back = ?, "
+                     "updated_at = datetime('now') WHERE id = ?", (int(not problems), row["id"]))
+        if not problems:
+            log_action(conn, "system", "fix_attempt_recovered", {"attempt_id": row["id"]}, row["case_id"])
+            continue
+        detail = "; ".join(problems)
+        all_problems.append(f"attempt {row['id']}: {detail}")
+        conn.execute("UPDATE settings SET value = 'true' WHERE key = 'sandbox_dirty'")
+        log_action(conn, "system", "fix_attempt_recovery_failed", {"attempt_id": row["id"], "problems": detail},
+                   row["case_id"])
+        try:
+            escalate(conn, row["case_id"], f"Recovery of interrupted fix attempt {row['id']} failed: {detail}", "system")
+        except InvalidTransition as exc:       # e.g. the case was already closed; the dirty flag still blocks fixes
+            log_action(conn, "system", "escalation_skipped", {"reason": str(exc)}, row["case_id"])
+    return " | ".join(all_problems)
+
+
+def _restore_clean_main(branch: str) -> list[str]:
+    """Return the sandbox to a clean main without the given branch. Returns a list of problems."""
+    problems = []
+
+    def step(*args):
+        try:
+            run = _git(*args)
+        except SandboxError as exc:
+            problems.append(f"git {args[0]}: {exc}")
+            return
+        if run.timed_out:
+            problems.append(f"git {' '.join(args[:2])} timed out")
+        elif run.returncode != 0:
+            problems.append(f"git {' '.join(args[:2])} failed: {(run.stderr or run.stdout).strip()[:200]}")
+
+    step("checkout", "-q", "-f", "main")
+    step("clean", "-fd")
+    try:
+        if _branch_exists(branch):
+            step("branch", "-D", branch)
+        # verification, independent of the step results above
+        if _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != "main":
+            problems.append("not on main")
+        if _git("status", "--porcelain").stdout.strip():
+            problems.append("working tree not clean")
+        if _branch_exists(branch):
+            problems.append(f"branch {branch} still exists")
+    except SandboxError as exc:
+        problems.append(f"verification failed: {exc}")
+    return problems
 
 
 # --- 1-3. run ---------------------------------------------------------------------

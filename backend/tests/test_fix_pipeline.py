@@ -413,3 +413,87 @@ def test_crash_leftover_branch_is_cleaned_by_recovery(bug_case):
     assert out["result"]["outcome"] == "passed" and out["result"]["attempt_no"] == 2
     assert rows("SELECT failure_stage FROM fix_attempts WHERE attempt_no = 1 AND case_id = ?", case_id)[0] == \
         {"failure_stage": "interrupted"}
+
+
+# --- recovery of interrupted attempts: git failures are not ignored ----------------------
+def leave_crashed_attempt(case_id, *, checkout_branch=True, leftovers=True):
+    """Simulate a crash mid-attempt: an in_progress row, optionally its branch checked out with edits."""
+    branch = f"case-{case_id}-attempt-1"
+    with get_conn() as conn:
+        attempt_id = conn.execute(
+            "INSERT INTO fix_attempts (case_id, attempt_no, hypothesis, evidence_refs, edits_json, branch) "
+            "VALUES (?, 1, 'crashed attempt idea', '[]', '[]', ?)", (case_id, branch)).lastrowid
+    if checkout_branch:
+        run_safe("git", ["checkout", "-q", "-b", branch])
+    if leftovers:
+        repo = config.sandbox_repo_dir()
+        (repo / "collections_app" / "dashboard.py").write_text("# half-written edit\n")
+        (repo / "collections_app" / "leftover.py").write_text("x = 1\n")          # untracked file
+    return attempt_id
+
+
+def assert_recovery_failed(out, case_id, attempt_id):
+    assert out["ok"] is False and "recovery of an interrupted fix attempt failed" in out["error"], out
+    attempt = rows("SELECT status, failure_stage, rolled_back FROM fix_attempts WHERE id = ?", attempt_id)[0]
+    assert attempt == {"status": "error", "failure_stage": "interrupted", "rolled_back": 0}
+    assert rows("SELECT value FROM settings WHERE key = 'sandbox_dirty'")[0]["value"] == "true"
+    assert rows("SELECT status FROM cases WHERE id = ?", case_id)[0]["status"] == "escalated"
+    assert "Recovery of interrupted fix attempt" in rows("SELECT description FROM tickets WHERE case_id = ?",
+                                                         case_id)[0]["description"]
+    assert rows("SELECT COUNT(*) AS n FROM fix_attempts WHERE case_id = ?", case_id)[0]["n"] == 1   # new fix not run
+    assert_nothing_approvable(case_id)
+
+
+@pytest.mark.parametrize("failing_command", [
+    ("checkout", "-q", "-f", "main"),
+    ("clean", "-fd"),
+    ("branch", "-D"),
+])
+def test_recovery_git_failure_marks_dirty_escalates_and_blocks(bug_case, monkeypatch, failing_command):
+    case_id, ref = bug_case
+    attempt_id = leave_crashed_attempt(case_id)
+    fail_git_when(monkeypatch, failing_command)
+    out = fix(case_id, ref, [edit("s1_correct_fix")])
+    assert_recovery_failed(out, case_id, attempt_id)
+    assert failing_command[0] in out["error"]
+
+    # Any later fix, on any case, is blocked by the dirty flag (even with git working again).
+    monkeypatch.setattr(fix_pipeline, "_git", lambda *a: run_safe("git", list(a)))
+    other = make_case(requester_id=1, status="investigating")
+    out2 = fix(other, classify(other), [edit("s1_correct_fix")])
+    assert out2["ok"] is False and "marked dirty" in out2["error"]
+
+
+def test_recovery_command_failure_counts_even_if_tree_looks_clean(bug_case, monkeypatch):
+    """A failed git command is never ignored, even when the verification would pass."""
+    case_id, ref = bug_case
+    attempt_id = leave_crashed_attempt(case_id, checkout_branch=False, leftovers=False)
+    fail_git_when(monkeypatch, ("clean", "-fd"))
+    assert_recovery_failed(fix(case_id, ref, [edit("s1_correct_fix")]), case_id, attempt_id)
+
+
+def test_recovery_verification_failure_is_detected(bug_case, monkeypatch):
+    """git reports success but did nothing: the verification step catches it."""
+    from app.safety.runner import RunResult
+    case_id, ref = bug_case
+    attempt_id = leave_crashed_attempt(case_id)
+    real = fix_pipeline._git
+
+    def silently_ineffective(*args):
+        if args[:1] in (("checkout",), ("clean",), ("branch",)):
+            return RunResult(returncode=0, stdout="", stderr="", timed_out=False, duration_ms=1)
+        return real(*args)
+    monkeypatch.setattr(fix_pipeline, "_git", silently_ineffective)
+    out = fix(case_id, ref, [edit("s1_correct_fix")])
+    assert_recovery_failed(out, case_id, attempt_id)
+    assert "not on main" in out["error"] and "still exists" in out["error"]
+
+
+def test_successful_recovery_is_verified_and_recorded(bug_case):
+    case_id, ref = bug_case
+    attempt_id = leave_crashed_attempt(case_id)
+    out = fix(case_id, ref, [edit("s1_correct_fix")])
+    assert out["result"]["outcome"] == "passed"
+    assert rows("SELECT status, failure_stage, rolled_back FROM fix_attempts WHERE id = ?", attempt_id)[0] == \
+        {"status": "error", "failure_stage": "interrupted", "rolled_back": 1}
+    assert rows("SELECT value FROM settings WHERE key = 'sandbox_dirty'")[0]["value"] == "false"
