@@ -60,12 +60,14 @@ def respond(text="done", kind="update"):
 def test_s1_two_turns_question_then_investigate_classify_fix_pr(client, sandbox, use_provider):
     cid = new_case("The collection dashboard is showing incorrect numbers.")
     p = use_provider(ReplayProvider([
-        reply(respond("Which date and metric look wrong, and what number do you expect?", "question")),
+        reply(call("search_knowledge", {"reason": R, "query": "dashboard total collected"}),
+              respond("Which date and metric look wrong, and what number do you expect?", "question")),
     ]))
     first = run_turn(cid, RIYA)
     assert first.status == "completed" and "Which date" in first.reply
     assert "POSSIBLY RELEVANT KNOWLEDGE" in p.requests[0]["messages"][0]["content"]       # first-turn retrieval
-    assert "attempt_fix" not in p.requests[0]["tools"]                                    # gathering: no sandbox tools
+    assert "attempt_fix" not in p.requests[0]["tools"]                                    # gathering: no code changes
+    assert "query_sandbox_db" in p.requests[0]["tools"]                                   # ...but can look at data
 
     say(cid, "Total collected for 2026-12-05 shows 12900 but the bank settlement is 10200.")
     p = use_provider(ReplayProvider([

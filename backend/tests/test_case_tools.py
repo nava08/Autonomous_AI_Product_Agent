@@ -26,6 +26,7 @@ def all_rows(sql, *params):
 # --- respond / facts / knowledge -------------------------------------------------------
 def test_respond_saves_an_agent_message(client):
     case_id = make_case()
+    run(case_id, "search_knowledge", query="dashboard total")          # act before asking (see below)
     out = run(case_id, "respond_to_user", message="Which date shows the wrong total?", kind="question",
               missing_info=["date"])
     assert out["ok"] and out["evidence_ref"] is None

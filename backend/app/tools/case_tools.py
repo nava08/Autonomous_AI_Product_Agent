@@ -40,8 +40,22 @@ class RespondArgs(ToolArgs):
                                     description="Information you still need from the user (empty if none).")
 
 
+ACT_FIRST = ("Before asking the user, find out what you can yourself in this turn: call search_knowledge "
+             "(policies, past cases, existing features) and, for data or behaviour problems, the sandbox tools "
+             "(data, logs, code, config, API). Then classify with your best hypothesis and ask only for what the "
+             "tools cannot tell you.")
+
+
 def respond_to_user(args: RespondArgs, ctx):
     with get_conn() as conn:
+        if args.kind == "question":
+            # Discipline rule: an unclassified case may not end a turn with a question before the agent has
+            # looked at any evidence in this turn (the live model tended to interview users instead of acting).
+            case = conn.execute("SELECT category FROM cases WHERE id = ?", (ctx.case_id,)).fetchone()
+            looked = conn.execute("SELECT 1 FROM agent_steps WHERE case_id = ? AND turn_id = ? AND is_evidence = 1 "
+                                  "AND ok = 1", (ctx.case_id, ctx.turn_id)).fetchone()
+            if case["category"] is None and looked is None:
+                raise ToolError(ACT_FIRST)
         msg_id = conn.execute("INSERT INTO messages (case_id, author_type, content) VALUES (?, 'agent', ?)",
                               (ctx.case_id, args.message)).lastrowid
         conn.execute("UPDATE cases SET updated_at = datetime('now') WHERE id = ?", (ctx.case_id,))
@@ -105,6 +119,10 @@ class ClassifyArgs(ToolArgs):
     confidence: float = Field(ge=0, le=1)
     evidence_refs: list[str | int] = Field(default_factory=list, max_length=10)
     duplicate_of_case_id: int | None = Field(default=None, description="Required when category is 'duplicate'.")
+    intended_behaviour: bool = Field(default=False, description=(
+        "For category 'config' only: true when the reported behaviour is BY DESIGN (a business or compliance "
+        "rule), so nothing should be fixed. This is only proposed and needs PM approval. Leave false for a "
+        "misconfiguration that needs a config change."))
 
 
 def classify(args: ClassifyArgs, ctx):
@@ -125,8 +143,9 @@ def classify(args: ClassifyArgs, ctx):
                               f"last proposal: {args.category} - {args.rationale[:200]}", "system")
             return {"escalated": True}, "too many reclassifications: escalated"
 
-        # bug -> config means "this is intended behaviour / a compliance rule": a human must agree.
-        if case["category"] == "bug" and args.category == "config":
+        # "This is intended behaviour / a compliance rule" must be confirmed by a human - whether the agent
+        # first called it a bug (bug -> config) or recognises it directly (intended_behaviour=true).
+        if args.category == "config" and (case["category"] == "bug" or args.intended_behaviour):
             return _propose_reclassification(conn, ctx, case, args, refs)
 
         if args.category == "duplicate":
@@ -148,20 +167,22 @@ def classify(args: ClassifyArgs, ctx):
 
 def _propose_reclassification(conn, ctx, case, args, refs):
     if not refs:
-        raise ToolError("reclassifying a bug as intended behaviour needs evidence references")
+        raise ToolError("classifying reported behaviour as intended (config) needs evidence references")
     cid = conn.execute("INSERT INTO classifications (case_id, category, rationale, confidence, evidence_refs, status) "
                        "VALUES (?, 'config', ?, ?, ?, 'proposed')",
                        (ctx.case_id, args.rationale, args.confidence, json.dumps(refs))).lastrowid
     approval_id = conn.execute("INSERT INTO approvals (case_id, approval_type, target_id, approver_role) "
                                "VALUES (?, 'reclassification', ?, 'pm')", (ctx.case_id, cid)).lastrowid
     transition(conn, ctx.case_id, "awaiting_approval",
-               "proposed reclassification bug -> config (intended behaviour); PM approval required", AGENT_ACTOR)
-    notify_role(conn, "pm", ctx.case_id, f"Case {ctx.case_id}: agent proposes 'intended behaviour/config' instead of "
-                                         f"'bug'. Please review approval #{approval_id}.")
+               "proposed classification: intended behaviour (config); PM approval required", AGENT_ACTOR)
+    notify_role(conn, "pm", ctx.case_id, f"Case {ctx.case_id}: agent proposes that the reported behaviour is intended "
+                                         f"(config). Please review approval #{approval_id}.")
     log_action(conn, AGENT_ACTOR, "reclassification_proposed",
-               {"from": "bug", "to": "config", "classification_id": cid, "approval_id": approval_id}, ctx.case_id)
-    return ({"category": "config", "status": "proposed", "approval_id": approval_id, "current_category": "bug"},
-            f"proposed bug -> config; PM approval #{approval_id} pending (case stays 'bug')")
+               {"from": case["category"], "to": "config", "classification_id": cid, "approval_id": approval_id},
+               ctx.case_id)
+    current = case["category"] or "unclassified"
+    return ({"category": "config", "status": "proposed", "approval_id": approval_id, "current_category": current},
+            f"proposed {current} -> config (intended behaviour); PM approval #{approval_id} pending")
 
 
 def _mark_duplicate(conn, ctx, case, args, refs):
@@ -204,8 +225,9 @@ TOOLS = [
     Tool("search_knowledge", "Search product docs, business rules, past resolved cases and lessons. Outdated documents are flagged.",
          SearchKnowledgeArgs, search_knowledge, "knowledge.read", OPEN, "read", evidence=True),
     Tool("classify", "Classify the case (bug, feature, enhancement, config, duplicate) with rationale, confidence and evidence "
-         "refs (E#). Bug/config need evidence once past information gathering. Re-labelling an accepted bug as config "
-         "(intended behaviour) is only proposed and needs PM approval.",
+         "refs (E#) as soon as evidence supports a category - missing optional details are not a reason to wait. "
+         "Bug/config need evidence once past information gathering. 'Intended behaviour' (config with "
+         "intended_behaviour=true, or bug -> config) is only proposed and needs PM approval.",
          ClassifyArgs, classify, "case.classify", CLASSIFIABLE, "write"),
     Tool("escalate", "Hand the case to an engineer with a summary of findings, attempts and evidence.",
          EscalateArgs, escalate, "case.escalate", OPEN - {"escalated"}, "write"),

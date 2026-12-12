@@ -11,7 +11,7 @@ STATUSES = (
 )
 
 TRANSITIONS: dict[str, set[str]] = {
-    "gathering":             {"investigating", "defining_requirements", "escalated", "closed"},
+    "gathering":             {"investigating", "defining_requirements", "awaiting_approval", "escalated", "closed"},
     "investigating":         {"defining_requirements", "awaiting_approval", "awaiting_validation", "escalated", "closed"},
     "defining_requirements": {"investigating", "awaiting_approval", "escalated", "closed"},
     "awaiting_approval":     {"investigating", "defining_requirements", "in_delivery", "awaiting_validation", "escalated"},

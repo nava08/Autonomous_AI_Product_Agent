@@ -6,7 +6,9 @@ from tests.conftest import auth
 
 
 def respond(text="Thanks - which date looks wrong?"):
-    return call("respond_to_user", {"reason": "ask", "message": text, "kind": "question"})
+    # Look first (the 'act before asking' rule), then ask - both in one model response.
+    return [call("search_knowledge", {"reason": "look first", "query": "dashboard numbers"}),
+            call("respond_to_user", {"reason": "ask", "message": text, "kind": "question"})]
 
 
 def test_case_creation_works_without_an_llm_and_can_be_retried(client, use_provider):
@@ -17,7 +19,7 @@ def test_case_creation_works_without_an_llm_and_can_be_retried(client, use_provi
     assert body["case"]["agent_status"] == "failed" and body["messages"][0]["content"] == "Dashboard numbers are wrong"
     case_id = body["case"]["id"]
 
-    use_provider(ReplayProvider([reply(respond())]))           # the provider comes back
+    use_provider(ReplayProvider([reply(*respond())]))           # the provider comes back
     res = client.post(f"/api/cases/{case_id}/agent/retry", headers=auth("riya"))
     assert res.status_code == 200
     body = res.json()
@@ -27,7 +29,7 @@ def test_case_creation_works_without_an_llm_and_can_be_retried(client, use_provi
 
 
 def test_provider_outage_mid_conversation_keeps_the_message(client, use_provider):
-    use_provider(ReplayProvider([reply(respond()), LLMError("timeout", "no response")]))
+    use_provider(ReplayProvider([reply(*respond()), LLMError("timeout", "no response")]))
     case_id = client.post("/api/cases", json={"message": "Dashboard numbers are wrong"},
                           headers=auth("riya")).json()["case"]["id"]
     res = client.post(f"/api/cases/{case_id}/messages", json={"content": "2026-12-05"}, headers=auth("riya"))
@@ -38,7 +40,7 @@ def test_provider_outage_mid_conversation_keeps_the_message(client, use_provider
 
 
 def test_retry_only_when_needed_and_only_for_allowed_users(client, use_provider):
-    use_provider(ReplayProvider([reply(respond())]))
+    use_provider(ReplayProvider([reply(*respond())]))
     case_id = client.post("/api/cases", json={"message": "Dialer is slow"}, headers=auth("riya")).json()["case"]["id"]
     res = client.post(f"/api/cases/{case_id}/agent/retry", headers=auth("riya"))
     assert res.status_code == 409 and "nothing to retry" in res.json()["detail"]
@@ -46,7 +48,7 @@ def test_retry_only_when_needed_and_only_for_allowed_users(client, use_provider)
 
 
 def test_busy_case_saves_the_message_and_returns_202(client, use_provider):
-    use_provider(ReplayProvider([reply(respond())]))
+    use_provider(ReplayProvider([reply(*respond())]))
     case_id = client.post("/api/cases", json={"message": "Dialer is slow"}, headers=auth("riya")).json()["case"]["id"]
     lock = loop._lock_for(case_id)
     lock.acquire()
@@ -72,7 +74,7 @@ def test_unexpected_crash_keeps_input_and_marks_failed(client, monkeypatch):
 
 def test_trace_endpoint_is_role_protected_and_shows_evidence(client, use_provider):
     use_provider(ReplayProvider([reply(call("search_knowledge", {"reason": "rules", "query": "calling window"})),
-                                 reply(respond())]))
+                                 reply(respond()[1])]))          # already looked this turn: may ask
     case_id = client.post("/api/cases", json={"message": "Calls fail after 7 PM"},
                           headers=auth("riya")).json()["case"]["id"]
     assert client.get(f"/api/cases/{case_id}/trace", headers=auth("riya")).status_code == 403
@@ -84,7 +86,7 @@ def test_trace_endpoint_is_role_protected_and_shows_evidence(client, use_provide
 
 
 def test_pm_input_runs_the_agent_with_pm_access(client, use_provider):
-    use_provider(ReplayProvider([reply(respond()), reply(respond("Noted, PM input recorded."))]))
+    use_provider(ReplayProvider([reply(*respond()), reply(*respond("Noted, PM input recorded."))]))
     case_id = client.post("/api/cases", json={"message": "We need AI for agent productivity"},
                           headers=auth("riya")).json()["case"]["id"]
     res = client.post(f"/api/cases/{case_id}/messages", json={"content": "Focus on call wrap-up time"},
