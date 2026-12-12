@@ -32,6 +32,7 @@ stateDiagram-v2
   gathering --> investigating: classified bug/config
   gathering --> defining_requirements: classified feature/enhancement
   gathering --> closed: duplicate
+  gathering --> awaiting_approval: intended behaviour proposed (PM decides)
   investigating --> defining_requirements: reclassified
   defining_requirements --> investigating: reclassified
   investigating --> awaiting_approval: PR opened / reclassification needs PM
@@ -57,16 +58,16 @@ Each tool is a single `Tool(name, description, args_model, handler, permission, 
 
 | Tool | Kind | Agent permission | Allowed in | What code does automatically |
 |---|---|---|---|---|
-| `respond_to_user(message, kind, missing_info[])` | end_turn | case.reply | all except closed | Saves the message; ends the turn |
+| `respond_to_user(message, kind, missing_info[])` | end_turn | case.reply | all except closed | Saves the message; ends the turn. **Act before asking:** a `question` on an unclassified case is refused until an evidence tool succeeded in the same turn |
 | `record_facts(facts[])` | write | facts.write | all except closed | Upserts `case_facts` |
-| `classify(category, rationale, confidence, evidence_refs[])` | write | case.classify | gathering, investigating, defining_requirements | Validates refs; inserts history; moves phase; bug → "intended behaviour" creates a PM approval |
+| `classify(category, rationale, confidence, evidence_refs[])` | write | case.classify | gathering, investigating, defining_requirements | Validates refs; inserts history; moves phase; "intended behaviour" (`config` from an accepted bug, or `intended_behaviour=true`) is only *proposed*, needs evidence and creates a PM approval |
 | `escalate(summary, evidence_refs[])` | write | case.escalate | all except closed | Creates an engineer ticket with trace links; moves to escalated |
 | `search_knowledge(query)` | read | knowledge.read | all | FTS over docs/rules/cases/lessons; superseded docs flagged |
-| `query_sandbox_db(sql)` | read | sandbox.read | investigating | Read-only connection + SQL guard (Stage 2) |
-| `read_logs(pattern)` | read | sandbox.read | investigating | Path guard, line limit |
-| `read_file(path)` | read | sandbox.read | investigating | Path guard (code + config) |
-| `search_code(term)` | read | sandbox.read | investigating | Path guard |
-| `call_sandbox_api(command, args)` | read | sandbox.read | investigating | Safe runner, allow-listed CLI |
+| `query_sandbox_db(sql)` | read | sandbox.read | gathering, investigating | Read-only connection + SQL guard (Stage 2) |
+| `read_logs(pattern)` | read | sandbox.read | gathering, investigating | Path guard, line limit |
+| `read_file(path)` | read | sandbox.read | gathering, investigating | Path guard (code + config); returns the exact text (no line-number prefixes) so it can be copied into `attempt_fix` |
+| `search_code(term)` | read | sandbox.read | gathering, investigating | Path guard |
+| `call_sandbox_api(command, args)` | read | sandbox.read | gathering, investigating | Safe runner, allow-listed CLI |
 | `attempt_fix(hypothesis, edits[], evidence_refs[])` | write | sandbox.fix | investigating | The full pipeline in §5 |
 | `update_prd(sections, new_requirements[], edits[], withdraw[], change_summary)` | write | prd.draft | defining_requirements | Partial section update; requirement keys R#; edits only for *proposed* items (history kept); every call = new version, pending PRD approvals become `superseded` |
 | `submit_prd_for_approval(summary)` | write | approval.request | defining_requirements | Completeness check (sections, ≥2 alternatives, AC, metrics, edge cases, requirements, no open conflicts) + honesty check (a `stakeholder` metric target must appear in a user message/fact); PM approval bound to **this version**; case → awaiting_approval |

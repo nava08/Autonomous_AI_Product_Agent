@@ -121,6 +121,16 @@ Format: **Why needed · Why not simpler · How · Interview point**
 | TD-39 | **Follow-ups are rules, run manually, de-duplicated via the audit log** | Background scheduler (infrastructure) or LLM-written reminders (cost, non-deterministic) |
 | TD-40 | **Split `update_prd` into four tools** (update, submit, conflict, tickets): 15 tools total | One multi-mode tool (harder to validate and explain) |
 
+## Reliability decisions (after the first live evaluation: 2/24 checks passed)
+The live model (Claude Haiku via OpenRouter) mostly asked the user questions instead of using its tools.
+| ID | Decision (root cause it fixes) | Rejected alternative and why |
+|---|---|---|
+| TD-41 | **Read-only investigation tools also in `gathering`** — they were offered only after classification, so the model could not look at data before classifying and asked for IDs/dates instead. `attempt_fix` stays investigation-only. | Auto-classifying in code (hides judgement); more prompt text alone (the tools simply weren't there) |
+| TD-42 | **"Act before asking" rule in `respond_to_user`** — a question on an unclassified case is refused until an evidence tool succeeded in that turn; the model gets the reason and continues. Updates/refusals are never blocked. | A minimum-tool-count rule for every reply (would block honest refusals, e.g. X2) |
+| TD-43 | **`classify(..., intended_behaviour=true)`** — PM approval was only triggered for an accepted *bug* → config change; a model that recognised the policy directly skipped the PM. Now intended behaviour is always a proposal with evidence + PM approval (new transition `gathering → awaiting_approval`). A config *mistake* (X1) stays a normal config classification. | Treating every `config` as needing a PM (X1 misconfiguration would stall) |
+| TD-44 | **`read_file` returns exact text** (+ `first_line_number`) — `N: ` prefixes were copied into `attempt_fix.old_text` ("found 0"); the error now explains this. | Stripping prefixes inside `attempt_fix` (silently guessing edits) |
+| TD-45 | **Prompts as a work order** (search knowledge → sandbox → classify with E# → continue; ≤3 focused questions; unknowns as `tbd`; conflicts via `raise_requirement_conflict` in every phase where it exists) | Few-shot transcripts (token cost, overfitting to the scenarios) |
+
 ## Recommended stack
 | Layer | Choice |
 |---|---|

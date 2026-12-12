@@ -14,8 +14,12 @@
 
 ## Known limitations of what is built
 **AI quality**
-- Replay evaluation proves the platform, not the model's judgement. Live decision quality (S1–S5, X1–X3) is
-  unmeasured until the live evaluation is run.
+- Replay evaluation proves the platform, not the model's judgement. The first live run (Claude Haiku via
+  OpenRouter) passed 2/24 checks: the model asked questions instead of using tools. TD-41–TD-45 address the
+  causes found in the code; their effect on the live model is **not yet measured** (needs one new live run).
+- The "act before asking" rule is a floor, not judgement: one cheap `search_knowledge` call satisfies it.
+- Whether behaviour is "intended" (needs PM) or a misconfiguration (no PM) is still the model's call via
+  `intended_behaviour`; a wrong call is visible in the trace and correctable, but not prevented.
 - Code checks guarantee PRD *structure* and *honest numbers*, not insight. A shallow but complete PRD passes.
 - The simulated user gives fixed replies in order; a live model that asks unexpected questions may get
   non-matching answers (and then fail checks), which is a limitation of the harness.
