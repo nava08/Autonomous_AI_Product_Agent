@@ -98,6 +98,17 @@ Format: **Why needed · Why not simpler · How · Interview point**
 | TD-24 | **Exact search-and-replace, all edits computed in memory before writing** | Applying unified diffs (fragile, harder to validate) |
 | TD-25 | **Human merge in `pr_review.py`, not a tool;** reviewer loaded from `users` + role match | An agent-callable approve or merge tool |
 
+## Stage 4 decisions
+| ID | Decision | Rejected alternative and why |
+|---|---|---|
+| TD-26 | **Save input first, run the agent second;** `agent_status` + retry endpoint | Returning 503 and dropping the request (user input lost when the LLM is down) |
+| TD-27 | **Hard limits on every turn:** 8 steps, 3 calls per reply, 12 calls per turn, 60k tokens, $0.05, ≤2 provider retries, 1 format correction; per-case token cap | Unbounded "until done" loops (runaway cost; impossible to explain in an evaluation) |
+| TD-28 | **Limits escalate with a plain explanation to the user;** provider errors **fail** (retryable) instead | Silently stopping (the user doesn't know what happened). Escalating on outages (engineers paged for an infrastructure blip) |
+| TD-29 | **`bug → config` stored as `proposed` + PM approval;** fixes blocked meanwhile | Overwriting the category immediately (a model mistake would silently close a real bug) |
+| TD-30 | **Context rebuilt from the DB every step** with fixed caps (10 messages, 15 step lines, 3 first-turn knowledge hits) | Keeping a growing in-memory transcript (lost on crash, unbounded cost) |
+| TD-31 | **ReplayProvider with callable steps** for deterministic multi-step tests (a step can cite the E# ids the real tools just returned) | A mocked loop (wouldn't test the real executor, tools, git or DB) |
+| TD-32 | **Tool output to the model:** `[E#]` tag + compact JSON, redacted, ≤3,000 chars | Raw tool output (secrets, token blow-up) |
+
 ## Recommended stack
 | Layer | Choice |
 |---|---|

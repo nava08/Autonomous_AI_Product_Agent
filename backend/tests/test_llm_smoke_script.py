@@ -69,3 +69,39 @@ def test_incomplete_configuration_stops_before_any_request(capsys):
     def boom(request):
         raise AssertionError("no request should be made")
     assert llm_smoke_test.run(fake_client(boom)) == 2
+
+
+# --- scripts/llm_verify.py: the 4-probe check through the real adapter (fake HTTP) ----------
+def _verify_handler(second_reply):
+    replies = [
+        {"tool_calls": [{"id": "a", "type": "function",
+                         "function": {"name": "get_dashboard_total", "arguments": '{"date": "2026-12-05"}'}}]},
+        second_reply,
+    ]
+
+    def handler(request):
+        assert FAKE_KEY in request.headers["Authorization"]
+        return httpx.Response(200, json={"model": MODEL, "choices": [{"message": replies.pop(0)}],
+                                         "usage": {"prompt_tokens": 50, "completion_tokens": 10}})
+    return handler
+
+
+def _verify_provider(handler):
+    from app import config
+    from app.llm.openai_compat import OpenAICompatibleProvider
+    return OpenAICompatibleProvider(config.llm_settings(), client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_verify_passes_on_a_two_step_round_trip(configured, capsys):
+    from scripts import llm_verify
+    second = {"tool_calls": [{"id": "b", "type": "function",
+                              "function": {"name": "get_settlement_total", "arguments": '{"date": "2026-12-05"}'}}]}
+    assert llm_verify.run(_verify_provider(_verify_handler(second))) == 0
+    out = capsys.readouterr().out
+    assert "RESULT: PASS" in out and FAKE_KEY not in out
+
+
+def test_verify_fails_when_the_model_stops_using_tools(configured, capsys):
+    from scripts import llm_verify
+    assert llm_verify.run(_verify_provider(_verify_handler({"content": "The totals differ."}))) == 1
+    assert "RESULT: FAIL" in capsys.readouterr().out

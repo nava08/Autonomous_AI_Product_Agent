@@ -74,7 +74,7 @@ So the agent never sees more than the person it is working for, and because `app
 | Component | Status |
 |---|---|
 | Routes, human RBAC, audit log, schema with safety triggers, `workflow.transition`, `trace` + evidence validation, agent identity | **Implemented** |
-| Agent loop, registry, context builder, provider adapters | Planned (Stage 4). Adapter first, as soon as credentials exist |
+| Agent loop, registry, context builder, OpenRouter adapter, ReplayProvider | **Implemented** (Stage 4). Live model verification pending (`scripts/llm_verify.py`) |
 | Sandbox Collections app, safety layer | Planned (Stage 2). Real code, fictional business |
 | Git branches + PR records in `fix_attempts` | Planned (Stage 3). Real git, **simulated PR platform** |
 | Tickets / notifications | **Simulated** Jira / email / Slack |

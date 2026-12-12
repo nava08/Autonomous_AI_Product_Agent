@@ -9,7 +9,9 @@ def actions(client, case_id=None):
 def test_case_creation_and_messages_are_audited(client):
     case_id = client.post("/api/cases", json={"message": "Dialer is slow"}, headers=auth("riya")).json()["case"]["id"]
     client.post(f"/api/cases/{case_id}/messages", json={"content": "Since Monday"}, headers=auth("riya"))
-    assert actions(client, case_id) == ["message_posted", "case_created"]  # newest first
+    logged = actions(client, case_id)                                        # newest first
+    assert [a for a in logged if a in ("message_posted", "case_created")] == ["message_posted", "case_created"]
+    assert logged.count("agent_turn_failed") == 2          # each agent attempt is audited too (no LLM configured here)
 
 
 def test_permission_denials_are_audited(client):
@@ -18,8 +20,9 @@ def test_permission_denials_are_audited(client):
 
 
 def test_agent_is_not_faked(client):
-    """Until Stage 4 the API must say the agent is not connected, never invent a reply."""
+    """Without a configured LLM the API must report the failure, never invent a reply."""
     case_id = client.post("/api/cases", json={"message": "Dialer is slow"}, headers=auth("riya")).json()["case"]["id"]
     res = client.post(f"/api/cases/{case_id}/messages", json={"content": "hello"}, headers=auth("riya")).json()
-    assert res["agent_reply"] is None
-    assert res["agent_status"] == "not_connected"
+    assert res["agent"]["reply"] is None
+    assert res["agent"]["status"] == "failed" and res["agent"]["error"].startswith("not_configured")
+    assert [m["author_type"] for m in res["messages"]] == ["user", "user"]

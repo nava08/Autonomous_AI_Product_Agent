@@ -2,25 +2,27 @@
 
 Principle: **the LLM decides what to investigate and what to conclude; code performs the consequences that must always happen.**
 
-## 1. Events and the core loop
-Everything that wakes the agent is an **event** for one case: `user_message`, `approval_decided`, `validation_result`. Each event carries the **initiating human** (for case-level authorization). Follow-ups don't use the LLM (§7).
+## 1. Events and the core loop (implemented, Stage 4: `app/agent/loop.py`)
+A turn starts when a human creates a case, posts a message, or retries. The **initiating human** is passed along, and the agent inherits that person's case access.
+
+**User input is committed before the agent runs.** If the turn fails, the case and messages are kept: `cases.agent_status='failed'`, `agent_error` holds the reason, and `POST /api/cases/{id}/agent/retry` runs it again. A second message while a turn is running is saved and answered with `202` (`agent: busy`).
 
 ```
-run_turn(case_id, event, initiator):              # agent/loop.py (Stage 4)
-  acquire per-case lock, else 409 agent_busy
-  turn_id = new id
-  for step_no in 1..MAX_STEPS_PER_TURN:
-      messages = build_context(case_id, event)    # §8
-      response = provider.chat(messages, tools=registry.tools_for(case.status))
-      record llm step in agent_steps (tokens, cost, latency, errors)
-      if response is malformed / has no tool call:  # §6
-          feed back one correction message; second time → end turn with a safe fallback
-      for call in response.tool_calls[:3]:        # sequential, max 3
-          result = executor.execute(call, case_id, turn_id, initiator)
-          if call.name == "respond_to_user": save message, release lock, return
-      check code escalation triggers (§4)
-  escalate("step budget exceeded")
+run_turn(case_id, initiator):                      # one turn per case at a time (lock), else AgentBusy
+  case closed -> skipped;  case token budget used -> escalate (no model call)
+  for step in 1..8:                                # MAX_STEPS_PER_TURN
+      turn tokens >= 60,000 or cost >= $0.05 -> escalate with explanation
+      response = provider.chat(context_from_db + this_turn, tools_allowed_in_phase, max_tokens=min(1500, remaining))
+      provider error (after <=2 retries in the adapter) -> turn FAILED (agent_status=failed, retry possible)
+      no tool call -> one correction message; second time -> turn FAILED
+      for up to 3 tool calls (more are refused; max 12 per turn):
+          malformed JSON -> recorded as a failed step, error returned to the model
+          else execute_tool()  (args -> agent capability + case access -> phase gate -> handler -> trace)
+          respond_to_user ok -> turn COMPLETED (later calls in the same reply are skipped)
+      3 tool errors in a row, or 12 tool calls used -> escalate with explanation
+  8 steps used -> escalate with explanation
 ```
+Every model call and tool call is an `agent_steps` row (tokens, cost, latency, sanitized arguments and results). Cost is the provider's figure when reported; otherwise tokens × configured price (`LLM_INPUT/OUTPUT_COST_PER_M`). **Escalation** = engineer ticket, case → `escalated`, plus a plain-language message to the user saying why and that nothing is lost.
 
 ## 2. Status phases (guardrails, not a script)
 
@@ -49,7 +51,8 @@ stateDiagram-v2
 ```
 Implemented in `app/workflow.py`. `transition()` is the **only** writer of `cases.status`; it validates the move and writes an audit row in the same transaction. Every phase except `closed` can also move to `escalated`, and `gathering` and `defining_requirements` can also move to `closed`.
 
-## 3. Tools (13), one registry
+## 3. Tools (13 planned, 11 implemented), one registry
+Implemented: the 5 case tools (Stage 4), the 5 investigation tools (Stage 2) and `attempt_fix` (Stage 3). `update_prd` and `create_tickets` come in Stage 5.
 Each tool is a single `Tool(name, description, args_model, handler, permission, allowed_statuses, kind)`. The Pydantic `args_model` produces the JSON schema **and** validates the call. Every tool's arguments include a `reason` (one line).
 
 | Tool | Kind | Agent permission | Allowed in | What code does automatically |
@@ -75,7 +78,7 @@ Each tool is a single `Tool(name, description, args_model, handler, permission, 
 |---|---|
 | Enough information? | `respond_to_user.missing_info` must be empty before `classify`; facts are checked before asking |
 | Classification | Category + rationale + confidence + evidence. **Past `gathering`, bug/config classifications need ≥1 valid evidence reference** |
-| Reclassification (S3) | Allowed any time new evidence appears. History kept. Bug → intended behaviour needs PM approval |
+| Reclassification (S3) | Allowed any time new evidence appears; history kept. **Accepted `bug` → `config` (intended behaviour/compliance) is only stored as `proposed`**: a `reclassification` approval for PMs, case → `awaiting_approval`, `cases.category` stays `bug`, and fixes are refused while it's pending. The PM decision is applied in Stage 5 |
 | **Fix gate** (all must hold; confidence is *not* a gate) | (1) latest classification = `bug`; (2) valid evidence references from this case; (3) non-blank root-cause hypothesis; (4) status = `investigating`; (5) `authorize_agent("sandbox.fix", …)` passes; (6) attempts < `MAX_FIX_ATTEMPTS`; (7) sandbox not marked dirty. Confidence is **recorded** on the attempt for evaluation (calibration) |
 | **Code escalation triggers** | fix attempts used up · step budget per turn exceeded · token budget per case exceeded · 3 tool errors in a row · more than 2 reclassifications · requester rejected the fix twice · sandbox rollback failed. The agent may also escalate voluntarily |
 | Conflict (S4) | `update_prd` never edits an agreed item (the DB trigger forbids it). It creates a `conflicted` item + PM approval and notifies both stakeholders |
@@ -109,8 +112,8 @@ Git and SQLite can't share a transaction, so the pipeline uses **checks → reco
 ## 6. Failure handling
 | Failure | Handling |
 |---|---|
-| No provider configured | Message saved, `503 llm_not_configured`. No fake reply |
-| Provider HTTP error / timeout | Retry ×2 with backoff → turn fails cleanly; state unchanged; recorded in the trace |
+| No provider configured | Case/message saved (201), `agent.status=failed`, `agent_error=not_configured: …`, retry endpoint. No fake reply |
+| Provider HTTP error / timeout | 429/5xx/timeout/network: retry ×2 (1 s, 3 s). 401/403/402/400/404: no retry. Then turn `failed`, state unchanged, recorded in the trace, retry possible |
 | Provider doesn't support tool calling | Detected on the first call (error or text-only answer) → turn fails with `provider_unsupported`; documented, no silent fallback |
 | Malformed response (bad JSON args, unknown tool, missing ids) | Error fed back once as a tool result; second time → end turn with "I hit an internal error, please retry" + trace entry |
 | Argument validation error | Pydantic message returned to the LLM (counts toward 3-errors-in-a-row) |

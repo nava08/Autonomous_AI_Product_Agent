@@ -30,12 +30,12 @@ erDiagram
 |---|---|---|
 | `users` | id, username, role, api_token | **Humans only.** The agent is not a user, so it can never be `approvals.decided_by` |
 | `settings` | key, value | Failure-injection toggles, sandbox "dirty" flag |
-| `cases` | id, requester_id, title, status (8 values), category, confidence, duplicate_of | Workflow state. `status` is changed only by `workflow.transition()` |
+| `cases` | id, requester_id, title, status (8 values), category, confidence, duplicate_of, **agent_status** (`idle/pending/running/failed`), **agent_error** | Workflow state. `status` is changed only by `workflow.transition()`. Agent status makes failed turns visible and retryable |
 | `knowledge_docs` + `knowledge_fts` | doc_type (`doc/business_rule/resolved_case/prd/case/lesson`), title, body, case_id, created_by, valid_from, superseded_by | One searchable store for docs, rules, past and open cases (duplicates) and human-feedback lessons |
 | `messages` | case_id, author_type, author_id, content | Conversation |
 | `case_facts` | case_id, key, value, source, UNIQUE(case_id, key) | Structured memory, so the agent doesn't re-ask |
 | `agent_steps` | case_id, turn_id, step_no, kind (`llm/tool`), tool_name, reason, args_json, **result_json**, result_excerpt, is_evidence, ok, error, tokens, cost, latency | **Execution trace and evidence store.** Append-only |
-| `classifications` | case_id, category, rationale, confidence (0–1), evidence_refs | History (S3 reclassification) |
+| `classifications` | case_id, category, rationale, confidence (0–1), evidence_refs, **status** (`accepted/proposed/rejected`) | History. A `proposed` row awaits PM approval and never replaces the accepted one |
 | `fix_attempts` | case_id, attempt_no, hypothesis, evidence_refs, confidence, edits_json, branch, status, failure_stage, rolled_back, test_output, diff_text, pr_status, pr_summary, reviewed_by | Fix attempts, each with its PR record |
 | `prds` | case_id, status, **sections_json**, current_version | Live PRD content |
 | `prd_versions` | prd_id, version, content_md, change_summary, created_by | Read-only rendered snapshots |

@@ -2,7 +2,7 @@
 
 Design docs are in [`docs/`](docs/). The build follows `docs/implementation_plan.md`, stage by stage.
 
-## Current status: Stage 1 + architecture-review changes complete
+## Current status: Stages 0–4 complete (Stage 4 live LLM verification pending)
 | Capability | Status |
 |---|---|
 | Health endpoint, React + Vite shell | Implemented |
@@ -15,9 +15,12 @@ Design docs are in [`docs/`](docs/). The build follows `docs/implementation_plan
 | Tool registry + executor with 5 read-only investigation tools (traced as evidence) | Implemented (Stage 2); not yet called by an LLM (Stage 4) |
 | `attempt_fix`: guarded branch → edit → full tests → PR + engineer approval, or verified rollback; partial-failure handling; auto-escalation after 2 failures | Implemented (Stage 3) |
 | Human PR review (`pr_review.review_pr`): engineer/admin approve → merge, or reject | Implemented as a service function (Stage 3); HTTP endpoint in Stage 5 |
+| **LLM agent loop** (`app/agent/`): one agent, tool calling, per-turn budgets (8 steps, 12 tool calls, 3 per reply, 60k tokens, $0.05), escalation with explanation, DB-built context | Implemented (Stage 4) |
+| OpenRouter adapter (`app/llm/openai_compat.py`) with defensive parsing and ≤2 retries; ReplayProvider for deterministic tests | Implemented (Stage 4); **live verification pending** (OpenRouter blocked from the build workspace) |
+| Case tools: respond_to_user, record_facts, search_knowledge, classify (bug→config needs PM approval), escalate | Implemented (Stage 4) |
+| API: case/message saved before the agent runs; `agent_status` + `POST /api/cases/{id}/agent/retry`; `GET /api/cases/{id}/trace` (pm/engineer/admin) | Implemented (Stage 4) |
 | Create/list/read cases, post messages | Implemented (messages are **stored only**) |
-| AI agent | **Not connected yet** (Stage 4). The API returns `agent_status: "not_connected"`; no fake replies |
-| LLM loop, PRDs, approval endpoints, frontend | Planned (Stages 4–6) |
+| PRD tools, approval endpoints (incl. applying PM reclassification decisions), follow-ups, frontend | Planned (Stages 5–6) |
 | Demo login | Simulated: fixed demo tokens `tok-<username>`, exposed by `/api/demo/users` only when `DEMO_MODE=true` |
 
 ## LLM configuration (OpenRouter)
@@ -35,9 +38,10 @@ Settings live in **`.env` in the project root** (`credresolve-agent/.env`). Git 
 
 Check it without revealing the key: `cd backend && python -m app.config` (shows `"api_key": "set"` or `"missing"`).
 Live check (3 small requests: key accepted? model listed? one real tool call?): `cd backend && python -m scripts.llm_smoke_test`. Prints `RESULT: PASS/FAIL`; all output is redacted.
+Agent-loop suitability (4 probes through the real adapter, incl. a two-step tool round trip): `python -m scripts.llm_verify`.
 Selected model: `anthropic/claude-haiku-5.5` (tool calling, low cost). Fallback if tool calling proves unreliable: `anthropic/claude-sonnet-5.5`.
 Real environment variables override `.env`. Tests always clear all `LLM_*` variables, so they never use your key.
-**Status:** configuration only. The OpenRouter adapter that sends requests is part of Stage 4.
+**Status:** adapter and agent loop implemented (Stage 4); not yet verified against the live API.
 
 ## Run locally
 Requirements: Python 3.11+, Node 18+.
