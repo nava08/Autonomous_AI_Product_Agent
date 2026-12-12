@@ -11,7 +11,7 @@ Humans make every approval. The AI can propose but never approve, merge or chang
 
 | | |
 |---|---|
-| Stack | Python 3.11+ / FastAPI / SQLite (plain SQL) · React + Vite (no UI libraries) · OpenRouter (OpenAI-compatible) |
+| Stack | Python 3.11+ / FastAPI / SQLite (plain SQL) · React + Vite (no component library; Lucide icons, Inter font) · OpenRouter (OpenAI-compatible) |
 | Model | `anthropic/claude-haiku-5.5`, verified live (`docs/llm_verification.md`) |
 | Tests | 433 in total: 422 backend tests (incl. all five scenarios in replay mode) + 11 browser tests against the real server |
 | Docs | `docs/`: architecture, data model, agent workflow, decision log, evaluation, limitations, demo script |
@@ -93,7 +93,7 @@ backend/eval/       scenarios (S1–S5, X1–X3), runner, run_eval
 backend/scripts/    seed_demo, llm_smoke_test, llm_verify, live_scenario_s2
 backend/tests/      pytest suite · backend/ui_tests/  Playwright browser tests
 sandbox_template/   the fictional Collections app the agent investigates and fixes
-frontend/src/       React UI (App + pages/)
+frontend/src/       React UI: App.jsx (shell), pages/, components/ui.jsx (shared components), styles.css (design tokens)
 docs/               design, decision log, evaluation, limitations, demo script
 ```
 

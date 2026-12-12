@@ -91,6 +91,8 @@ def test_login_screen_lists_seeded_users_and_banner(page):
 
 def test_requester_dashboard_shows_only_own_cases_and_no_staff_tabs(page):
     login(page, "riya")
+    expect(page.get_by_test_id("overview")).to_be_visible()              # landing page: overview dashboard
+    page.get_by_test_id("nav-cases").click()
     table = page.get_by_test_id("case-table")
     expect(table).to_contain_text("collection dashboard")
     expect(table).not_to_contain_text("download reports")              # arjun's case
@@ -110,6 +112,7 @@ def test_case_detail_shows_conversation_and_agent_replies(page):
 
 def test_new_case_is_saved_even_without_llm_and_offers_retry(page):
     login(page, "riya")
+    page.get_by_test_id("nav-cases").click()
     page.get_by_test_id("new-case-text").fill("Customers are not receiving WhatsApp messages.")
     page.get_by_test_id("new-case-submit").click()
     expect(page.get_by_test_id("case-title")).to_contain_text("WhatsApp")
@@ -125,7 +128,7 @@ def test_prd_viewer_shows_requirements_versions_and_snapshot(page):
     open_case(page, "AI to improve agent productivity")
     page.get_by_test_id("tab-prd").click()
     expect(page.get_by_test_id("prd-version")).to_have_text("2")
-    expect(page.get_by_test_id("prd-status")).to_have_text("in_review")
+    expect(page.get_by_test_id("prd-status")).to_have_text("in review")
     expect(page.get_by_test_id("requirements")).to_contain_text("editable draft summary")
     expect(page.get_by_test_id("prd-versions")).to_contain_text("target was never stated")
     page.get_by_test_id("open-version-1").click()
@@ -172,11 +175,12 @@ def test_pm_confirms_s3_reclassification(page):
 def test_pm_cannot_merge_but_engineer_can_then_requester_validates(page):
     login(page, "arjun")
     page.get_by_test_id("nav-inbox").click()
-    expect(page.locator("[data-testid^='approval-']").filter(has_text="· pr ·")).to_have_count(0)  # PMs don't see PRs
+    expect(page.locator("[data-testid^='approval-']")).not_to_have_count(0)                      # PM has approvals...
+    expect(page.locator("[data-approval-type='pr']")).to_have_count(0)                           # ...but never PRs
 
     page.get_by_test_id("user-switch").select_option("dev")
     page.get_by_test_id("nav-inbox").click()
-    pr = page.locator("[data-testid^='approval-']").filter(has_text="collection dashboard").first
+    pr = page.locator("[data-approval-type='pr']").filter(has_text="collection dashboard").first
     approval_id = pr.get_attribute("data-testid").split("-")[1]
     page.get_by_test_id(f"decide-{approval_id}-approve").click()
     expect(page.get_by_test_id("decision-result")).to_contain_text("approve recorded")
