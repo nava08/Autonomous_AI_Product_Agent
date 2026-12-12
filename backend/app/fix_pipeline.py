@@ -170,7 +170,9 @@ def _plan_edits(edits: list[dict]) -> dict[Path, str]:
         current = contents.get(real) or real.read_text(encoding="utf-8")
         count = current.count(old)
         if count != 1:
-            raise FixRejected(f"edit {i}: old_text must match exactly once in {rel} (found {count})")
+            hint = (" - copy old_text verbatim from read_file (exact spaces, no line numbers)" if count == 0
+                    else " - include more surrounding text so it is unique")
+            raise FixRejected(f"edit {i}: old_text must match exactly once in {rel} (found {count}){hint}")
         updated = current.replace(old, new)
         if len(updated) > MAX_FILE_CHARS:
             raise FixRejected(f"edit {i}: resulting file is too large")

@@ -86,14 +86,19 @@ def test_reason_is_required(ctx):
 
 
 def test_phase_gate(client, sandbox):
+    # Read-only tools work while gathering (look before asking); changing code (attempt_fix) does not.
     case_id = make_case(requester_id=1, status="gathering")
-    out = run(ToolContext(case_id, "t", 1, RIYA), "read_logs", pattern="dialer")
+    assert run(ToolContext(case_id, "t", 1, RIYA), "read_logs", pattern="dialer")["ok"] is True
+    out = run(ToolContext(case_id, "t", 1, RIYA), "attempt_fix", hypothesis="x" * 20, evidence_refs=[1],
+              edits=[{"path": "collections_app/dashboard.py", "old_text": "a", "new_text": "b"}])
     assert out["ok"] is False and "not available while the case is 'gathering'" in out["error"]
-    sandbox_tools = {"query_sandbox_db", "read_file", "search_code", "read_logs", "call_sandbox_api", "attempt_fix"}
+    read_tools = {"query_sandbox_db", "read_file", "search_code", "read_logs", "call_sandbox_api"}
     case_tools = {"respond_to_user", "record_facts", "search_knowledge", "classify", "escalate"}
-    assert {t.name for t in tools_for_status("gathering")} == case_tools          # no sandbox access yet
-    assert {t.name for t in tools_for_status("investigating")} == sandbox_tools | case_tools
-    assert "attempt_fix" not in {t.name for t in tools_for_status("awaiting_approval")}
+    assert {t.name for t in tools_for_status("gathering")} == read_tools | case_tools
+    assert {t.name for t in tools_for_status("investigating")} == read_tools | case_tools | {"attempt_fix"}
+    for phase in ("awaiting_approval", "defining_requirements", "in_delivery", "closed", "escalated"):
+        assert not read_tools & {t.name for t in tools_for_status(phase)}, phase
+        assert "attempt_fix" not in {t.name for t in tools_for_status(phase)}
 
 
 def test_initiator_without_case_access_is_denied_and_audited(ctx):

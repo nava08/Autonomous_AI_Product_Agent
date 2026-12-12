@@ -10,7 +10,9 @@ from app.safety.runner import run_safe
 from app.safety.sql_guard import run_readonly_query
 from app.tools.base import Tool, ToolArgs, ToolError
 
-INVESTIGATING = frozenset({"investigating"})
+# Read-only tools are usable while gathering too: the agent should look at data, logs, code and config
+# BEFORE asking the user for details it could find itself. (attempt_fix stays investigating-only.)
+READ_PHASES = frozenset({"gathering", "investigating"})
 
 
 # --- query_sandbox_db ----------------------------------------------------------
@@ -34,9 +36,10 @@ def read_file(args: ReadFileArgs, ctx=None):
     data = read_text_file(args.path)
     lines = data["content"].splitlines()
     chosen = lines[args.start_line - 1: args.start_line - 1 + args.max_lines]
-    numbered = "\n".join(f"{args.start_line + i}: {line}" for i, line in enumerate(chosen))
-    result = {"path": data["path"], "total_lines": len(lines), "start_line": args.start_line,
-              "content": numbered, "truncated": data["truncated"] or args.start_line - 1 + args.max_lines < len(lines)}
+    # Exact text, NO line-number prefixes: attempt_fix needs old_text copied verbatim from the file.
+    result = {"path": data["path"], "total_lines": len(lines), "first_line_number": args.start_line,
+              "content": "\n".join(chosen),
+              "truncated": data["truncated"] or args.start_line - 1 + args.max_lines < len(lines)}
     return result, f"{data['path']} lines {args.start_line}-{args.start_line + len(chosen) - 1} of {len(lines)}"
 
 
@@ -112,14 +115,20 @@ def call_sandbox_api(args: SandboxApiArgs, ctx=None):
 
 
 TOOLS = [
-    Tool("query_sandbox_db", "Run one read-only SQL query on the sandbox Collections database "
-         "(tables: accounts, payments, call_logs).", QueryArgs, query_sandbox_db, "sandbox.read", INVESTIGATING, "read", evidence=True),
-    Tool("read_file", "Read a text file (code, config, docs) from the sandbox repository.",
-         ReadFileArgs, read_file, "sandbox.read", INVESTIGATING, "read", evidence=True),
+    Tool("query_sandbox_db", "Run one read-only SQL query on the sandbox Collections database. Check the data "
+         "yourself instead of asking users for IDs. Tables: payments(ref, account_id, amount, status "
+         "'SUCCESS'|'REVERSED'|'FAILED', created_at ISO-8601 ending 'Z' (UTC) or '+05:30' (IST)); "
+         "accounts(id, customer_name, agent_code, outstanding); call_logs(account_id, agent_code, attempted_at, "
+         "outcome 'CONNECTED'|'NO_ANSWER'|'BLOCKED_WINDOW').",
+         QueryArgs, query_sandbox_db, "sandbox.read", READ_PHASES, "read", evidence=True),
+    Tool("read_file", "Read a text file (code, config, docs) from the sandbox repository. Returns the exact text "
+         "(no line numbers), so lines can be copied verbatim into attempt_fix.old_text. Useful paths: "
+         "collections_app/{dashboard,payments,dialer,cli}.py, config/calling_rules.json, logs/app.log.",
+         ReadFileArgs, read_file, "sandbox.read", READ_PHASES, "read", evidence=True),
     Tool("search_code", "Find a plain-text term in the sandbox code, config and tests.",
-         SearchCodeArgs, search_code, "sandbox.read", INVESTIGATING, "read", evidence=True),
+         SearchCodeArgs, search_code, "sandbox.read", READ_PHASES, "read", evidence=True),
     Tool("read_logs", "Find log lines containing a plain-text pattern in the sandbox logs.",
-         ReadLogsArgs, read_logs, "sandbox.read", INVESTIGATING, "read", evidence=True),
+         ReadLogsArgs, read_logs, "sandbox.read", READ_PHASES, "read", evidence=True),
     Tool("call_sandbox_api", "Call the sandbox application's API (dashboard, payments-on, can-call) and get its JSON response.",
-         SandboxApiArgs, call_sandbox_api, "sandbox.read", INVESTIGATING, "read", evidence=True),
+         SandboxApiArgs, call_sandbox_api, "sandbox.read", READ_PHASES, "read", evidence=True),
 ]
