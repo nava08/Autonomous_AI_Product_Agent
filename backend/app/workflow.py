@@ -18,7 +18,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "in_delivery":           {"awaiting_validation", "defining_requirements", "escalated"},   # PRD re-approval rejected
     "awaiting_validation":   {"closed", "investigating", "defining_requirements", "escalated"},
     "escalated":             {"investigating", "in_delivery", "closed"},
-    "closed":                {"investigating", "defining_requirements"},   # reopen
+    "closed":                {"investigating", "defining_requirements", "gathering"},   # reopen
 }
 assert set(TRANSITIONS) == set(STATUSES)
 

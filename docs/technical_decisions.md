@@ -109,6 +109,18 @@ Format: **Why needed · Why not simpler · How · Interview point**
 | TD-31 | **ReplayProvider with callable steps** for deterministic multi-step tests (a step can cite the E# ids the real tools just returned) | A mocked loop (wouldn't test the real executor, tools, git or DB) |
 | TD-32 | **Tool output to the model:** `[E#]` tag + compact JSON, redacted, ≤3,000 chars | Raw tool output (secrets, token blow-up) |
 
+## Stage 5 decisions
+| ID | Decision | Rejected alternative and why |
+|---|---|---|
+| TD-33 | **Approval bound to `target_version`;** every new PRD version supersedes pending approvals; accepted conflicts create a re-approval | Approving "the PRD" (later edits would ride on an old approval) |
+| TD-34 | **Requirements as keyed rows with history** (R1 → superseded/agreed rows), one active row per key (partial unique index) | Requirements inside PRD JSON (no per-item lock, no conflict history) |
+| TD-35 | **Conflicts as separate `conflicted` rows + PM approval;** the change's author can't decide; the requester of a change is set by code (turn initiator) | Last-writer-wins edits (silent overwrite), or trusting the model to say who asked |
+| TD-36 | **Honesty check in code:** a `stakeholder` metric target must appear in a user message or fact | Trusting the prompt alone (models invent plausible targets) |
+| TD-37 | **Decisions under `BEGIN IMMEDIATE`** + conditional update | Read-then-write in a deferred transaction (two clicks could both apply) |
+| TD-38 | **Requester validation separate from approvals;** only the requester; 2nd unresolved escalates | Treating PR/PRD approval as proof the problem is solved |
+| TD-39 | **Follow-ups are rules, run manually, de-duplicated via the audit log** | Background scheduler (infrastructure) or LLM-written reminders (cost, non-deterministic) |
+| TD-40 | **Split `update_prd` into four tools** (update, submit, conflict, tickets): 15 tools total | One multi-mode tool (harder to validate and explain) |
+
 ## Recommended stack
 | Layer | Choice |
 |---|---|

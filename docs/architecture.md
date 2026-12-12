@@ -48,7 +48,10 @@ flowchart TB
 | `tools/` (registry + executor) | Argument validation, authorization, phase gate, tracing | Business rules, status writes | 3–4 |
 | `agent/loop.py`, `context.py` | LLM ↔ tool cycle, budgets, lock, prompt building | Status writes, permission logic | 4 |
 | `llm/` | Neutral format ↔ provider format | Tool logic | 4 |
-| `followups.py` | Reminder rules | LLM calls | 5 |
+| `prd.py` | PRD storage, versioning, rendering, completeness + honesty checks | Decide approvals | 5 ✅ |
+| `approvals.py` | Human decisions for prd / conflict / reclassification / pr (delegates to `pr_review`) | Get called by the agent | 5 ✅ |
+| `validation.py` | Requester confirm / unresolved / reopen | Depend on PM approvals | 5 ✅ |
+| `followups.py` | Reminder rules (manual run) | LLM calls, scheduling | 5 ✅ |
 
 ## 3. Agent identity
 The agent is an actor called `agent`, **not a user row**. Every tool call is allowed only if all three hold:
@@ -78,7 +81,7 @@ So the agent never sees more than the person it is working for, and because `app
 | Sandbox Collections app, safety layer | Planned (Stage 2). Real code, fictional business |
 | Git branches + PR records in `fix_attempts` | Planned (Stage 3). Real git, **simulated PR platform** |
 | Tickets / notifications | **Simulated** Jira / email / Slack |
-| Follow-ups | Rule-based, manually triggered (Stage 5) |
+| Follow-ups | **Implemented**: rule-based, manually triggered by an admin |
 | Deployment | Future |
 
 ## 6. Rules

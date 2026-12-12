@@ -37,11 +37,11 @@ erDiagram
 | `agent_steps` | case_id, turn_id, step_no, kind (`llm/tool`), tool_name, reason, args_json, **result_json**, result_excerpt, is_evidence, ok, error, tokens, cost, latency | **Execution trace and evidence store.** Append-only |
 | `classifications` | case_id, category, rationale, confidence (0–1), evidence_refs, **status** (`accepted/proposed/rejected`) | History. A `proposed` row awaits PM approval and never replaces the accepted one |
 | `fix_attempts` | case_id, attempt_no, hypothesis, evidence_refs, confidence, edits_json, branch, status, failure_stage, rolled_back, test_output, diff_text, pr_status, pr_summary, reviewed_by | Fix attempts, each with its PR record |
-| `prds` | case_id, status, **sections_json**, current_version | Live PRD content |
+| `prds` | case_id, status (`draft/in_review/approved`), **sections_json**, current_version, **approved_version** | Live PRD content; approval is bound to an exact version |
 | `prd_versions` | prd_id, version, content_md, change_summary, created_by | Read-only rendered snapshots |
-| `requirement_items` | prd_id, text, status (`proposed/agreed/conflicted/superseded/rejected`), conflicts_with_id, source_user_id, agreed_by | Requirements and conflicts (S4) |
-| `tickets` | case_id, title, description, assignee_id, status, blocked_by_id | Simulated Jira |
-| `approvals` | case_id, approval_type, target_id, approver_role, status, decided_by, comment | Human-in-the-loop gate |
+| `requirement_items` | prd_id, **item_key** (R1…), text, **priority**, **rationale**, status (`proposed/agreed/conflicted/superseded/rejected`), conflicts_with_id, source_user_id, agreed_by | Requirements with full history (one active row per key, enforced by a partial unique index) and conflicts (S4) |
+| `tickets` | case_id, title, description, assignee_id, status, blocked_by_id, requirement_refs, acceptance_criteria, prd_version, created_by | Simulated Jira, traceable to requirements |
+| `approvals` | case_id, approval_type, target_id, **target_version**, approver_role, status (`pending/approved/rejected/superseded`), decided_by, comment | Human-in-the-loop gate; `superseded` = the PRD changed after the request |
 | `notifications` | case_id, to_user_id, body, is_read | Simulated messaging |
 | `audit_log` | case_id, actor, action, details_json | **Business events** (status changes, approvals, permission denials). Append-only |
 

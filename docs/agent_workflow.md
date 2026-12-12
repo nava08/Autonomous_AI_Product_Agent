@@ -51,8 +51,8 @@ stateDiagram-v2
 ```
 Implemented in `app/workflow.py`. `transition()` is the **only** writer of `cases.status`; it validates the move and writes an audit row in the same transaction. Every phase except `closed` can also move to `escalated`, and `gathering` and `defining_requirements` can also move to `closed`.
 
-## 3. Tools (13 planned, 11 implemented), one registry
-Implemented: the 5 case tools (Stage 4), the 5 investigation tools (Stage 2) and `attempt_fix` (Stage 3). `update_prd` and `create_tickets` come in Stage 5.
+## 3. Tools (15, all implemented), one registry
+5 case tools (Stage 4), 5 investigation tools (Stage 2), `attempt_fix` (Stage 3), 4 PRD tools (Stage 5). Stage 5 split the planned `update_prd` into `update_prd`, `submit_prd_for_approval` and `raise_requirement_conflict` (one rule per tool).
 Each tool is a single `Tool(name, description, args_model, handler, permission, allowed_statuses, kind)`. The Pydantic `args_model` produces the JSON schema **and** validates the call. Every tool's arguments include a `reason` (one line).
 
 | Tool | Kind | Agent permission | Allowed in | What code does automatically |
@@ -68,8 +68,10 @@ Each tool is a single `Tool(name, description, args_model, handler, permission, 
 | `search_code(term)` | read | sandbox.read | investigating | Path guard |
 | `call_sandbox_api(command, args)` | read | sandbox.read | investigating | Safe runner, allow-listed CLI |
 | `attempt_fix(hypothesis, edits[], evidence_refs[])` | write | sandbox.fix | investigating | The full pipeline in §5 |
-| `update_prd(sections, requirements[])` | write | prd.draft | defining_requirements | Snapshot version; conflict with agreed item → `conflicted` item + PM approval; ready → PRD approval |
-| `create_tickets(tickets[])` | write | ticket.create | in_delivery | Only after PRD approval; notifies assignees |
+| `update_prd(sections, new_requirements[], edits[], withdraw[], change_summary)` | write | prd.draft | defining_requirements | Partial section update; requirement keys R#; edits only for *proposed* items (history kept); every call = new version, pending PRD approvals become `superseded` |
+| `submit_prd_for_approval(summary)` | write | approval.request | defining_requirements | Completeness check (sections, ≥2 alternatives, AC, metrics, edge cases, requirements, no open conflicts) + honesty check (a `stakeholder` metric target must appear in a user message/fact); PM approval bound to **this version**; case → awaiting_approval |
+| `raise_requirement_conflict(item_ref, new_text, rationale)` | write | prd.draft | defining_requirements, awaiting_approval, in_delivery | Original untouched; replacement stored as `conflicted` with rationale; requester of the change = the initiating human (set by code); PM approval; both stakeholders notified |
+| `create_tickets(tickets[])` | write | ticket.create | in_delivery | Only for the approved, current PRD version; every agreed requirement covered; refs/AC ids validated; no duplicate batch; dependencies → `blocked` |
 
 `read` steps are stored with `is_evidence = 1`. Their results reach the LLM tagged `[E<step_id>]`.
 
@@ -123,12 +125,15 @@ Git and SQLite can't share a transaction, so the pipeline uses **checks → reco
 | Wrong AI decision | Human marks it incorrect → `knowledge_docs` lesson → retrieved in similar future cases |
 | Process crash | All state is in the DB; resumes from `cases.status`; a sandbox left dirty is detected at precheck |
 
-## 7. Follow-ups (rules, no LLM)
-`POST /api/admin/run-followups` runs `followups.py`:
-- approval pending > X → notify the approver role
-- blocked ticket → notify the PM
-- all tickets done → `in_delivery → awaiting_validation` + notify the requester
-- no validation after X → reminder
+## 7. Follow-ups (rules, no LLM; implemented)
+`POST /api/admin/run-followups` (admin) runs `followups.py`. Thresholds are in `config.py`; an optional `now` simulates time in demos.
+- approval pending > 24 h → notify the approver role
+- ticket blocked > 24 h → notify PMs and the assignee
+- open or in-progress ticket untouched > 3 days → notify the assignee (or all engineers)
+- case awaiting validation > 48 h → remind the requester
+- in-delivery case with all tickets done → `awaiting_validation` + notify the requester
+
+Each reminder is logged with a key; the same item isn't reminded again within 24 h.
 
 ## 8. Context builder (fixed budget)
 Order:
@@ -143,8 +148,17 @@ Order:
 
 Within one turn, full tool results (≤ ~3,000 chars each) stay in context.
 
-## 9. Human approval points
-PRD → PM · PR → engineer · bug-to-intended reclassification → PM · requirement conflict → PM · closure → requester. Approvals are decided only through the API by a human of the right role; the agent has no permission to decide and no user row.
+## 9. Human approval points (implemented, `app/approvals.py`)
+All decisions go through `POST /api/approvals/{id}/decide` → `decide()`. The reviewer must be a user with `approval.decide` **and** the approval's role (or admin). Each decision runs under `BEGIN IMMEDIATE` (duplicates and concurrent clicks → 409) as one transaction (any error → nothing changes), and is audited. After a decision an agent turn runs on behalf of the reviewer; if it fails, the decision stands.
+
+| Type | Decisions | Effect |
+|---|---|---|
+| `prd` | approve / reject (comment) | Approve only the **exact submitted version** (else 409 stale) with no open conflicts: proposed items → agreed, `approved_version` set, PRD published to knowledge, case → in_delivery. Reject → draft, case → defining_requirements |
+| `conflict` | accept_new / keep_existing (comment) | Author of the change cannot decide (403). accept_new: original superseded, replacement active, **new PRD version**; if the PRD was approved/in review, a re-approval for the new version is created automatically. keep_existing: replacement rejected. Original, replacement, both rationales and the decision stay queryable (`conflict_record`) |
+| `reclassification` | approve / reject | Approve: proposal accepted, category=config, case → awaiting_validation. Reject: proposal rejected, case → investigating |
+| `pr` | approve / reject | Delegated to `pr_review.review_pr` (engineer/admin only; merge or delete branch) |
+
+**Requester validation** (`app/validation.py`, independent of approvals; only the case's requester): `confirm_resolved` (→ closed, stored as a `resolved_case` knowledge doc), `report_unresolved` with explanation (→ back to investigating/defining_requirements; 2nd report escalates), `reopen` a closed case with explanation. All audited; serialised like approvals.
 
 ## 10. Scenario walkthroughs
 - **S1:** clarifies metric/date → `query_sandbox_db` (SUCCESS-only total) vs `call_sandbox_api dashboard` → mismatch [E] → `read_file` finds the status filter missing [E] → `classify bug` with refs → `attempt_fix` → tests pass → PR + engineer approval.

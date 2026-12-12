@@ -133,6 +133,28 @@ def retry_agent(case_id: int, user: dict = Depends(require("case.chat"))):
     return _with_case(case_id, user, agent)
 
 
+class ValidationRequest(BaseModel):
+    action: str = Field(pattern=r"^(confirm_resolved|report_unresolved|reopen)$")
+    explanation: str = Field(default="", max_length=2000)
+
+
+@router.post("/{case_id}/validation")
+def validate(case_id: int, body: ValidationRequest, user: dict = Depends(require("case.validate"))):
+    """The requester confirms the outcome, reports it unresolved, or reopens a closed case."""
+    from app.validation import ValidationError, validate_case
+    try:
+        result = validate_case(case_id, user, body.action, body.explanation)
+    except ValidationError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+    agent = None
+    if result.pop("run_agent"):
+        try:
+            agent = _run_agent(case_id, user)
+        except AgentBusy:
+            agent = {"status": "busy", "reply": None, "error": "agent busy; your report is saved - retry later"}
+    return {**result, **_with_case(case_id, user, agent)}
+
+
 @router.get("/{case_id}/trace")
 def get_trace(case_id: int, user: dict = Depends(require("trace.read"))):
     """Every agent step (model calls and tool calls) with sanitized structured results: the evidence trail."""

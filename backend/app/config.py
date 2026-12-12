@@ -46,6 +46,13 @@ TOOL_RESULT_CHARS = 3000             # tool output shown to the model is cut to 
 LLM_MAX_RETRIES = 2                  # retries for rate limits / server errors / timeouts
 LLM_RETRY_BACKOFF_SECONDS = (1.0, 3.0)
 
+# Follow-up rules (app/followups.py), run manually by an admin.
+FOLLOWUP_APPROVAL_HOURS = 24         # pending approval older than this -> remind approvers
+FOLLOWUP_BLOCKED_HOURS = 24          # ticket blocked this long -> tell PMs
+FOLLOWUP_TICKET_STALE_DAYS = 3       # open/in-progress ticket untouched this long -> remind engineers
+FOLLOWUP_VALIDATION_HOURS = 48       # case waiting for the requester this long -> remind requester
+FOLLOWUP_REMIND_EVERY_HOURS = 24     # never remind about the same thing more often than this
+
 # Bounds for what the trace stores (app/trace.py).
 TRACE_MAX_STRING = 2000      # characters kept from any single string value
 TRACE_MAX_ITEMS = 50         # items kept from any list / keys kept from any dict
