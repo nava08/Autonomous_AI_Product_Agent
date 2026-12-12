@@ -17,37 +17,38 @@ credresolve-agent/
 │   │   ├── schema.sql             # every CREATE TABLE, in dependency order
 │   │   ├── seed.py                # demo users, knowledge docs, business rules, a past case
 │   │   ├── auth.py                # token → user; require(permission) dependency
-│   │   ├── permissions.py         # ROLE_PERMISSIONS dict (single source of truth)
-│   │   ├── audit.py               # log_action() — the only way to write audit_log
+│   │   ├── permissions.py         # ROLE_PERMISSIONS, AGENT_PERMISSIONS, authorize_agent()   ✅
+│   │   ├── audit.py               # log_action() — the only way to write audit_log            ✅
+│   │   ├── workflow.py            # transition() — only writer of cases.status; approvals; escalation triggers  ✅ (transition)
+│   │   ├── trace.py               # record_step(), sanitize(), validate_evidence_refs()        ✅
 │   │   ├── llm/
-│   │   │   ├── base.py            # LLMProvider, LLMResponse, ToolCall
+│   │   │   ├── base.py            # neutral Message / ToolCall / LLMResponse; LLMProvider interface
 │   │   │   ├── providers.py       # get_provider() from env; NotConfiguredProvider
-│   │   │   └── scripted.py        # ScriptedProvider — TESTS ONLY
+│   │   │   ├── openai_compat.py   # OpenAICompatibleProvider (httpx), defensive parsing
+│   │   │   └── replay.py          # ReplayProvider — tests, eval regressions, labelled demo fallback
 │   │   ├── safety/
 │   │   │   ├── paths.py           # safe_path()
 │   │   │   ├── runner.py          # run_safe(cmd_name, args)
 │   │   │   └── sql_guard.py       # run_readonly_select()
-│   │   ├── sandbox_ops.py         # reset_sandbox(), create_branch(), apply_edit(), run_tests(), merge()
+│   │   ├── sandbox_ops.py         # reset_sandbox(), fix pipeline stages + rollback, merge()
 │   │   ├── tools/
-│   │   │   ├── registry.py        # TOOLS = {name: (function, schema, permission)}; execute_tool()
-│   │   │   ├── case_tools.py      # ask_user, record_fact, classify, find_similar_cases, search_knowledge
-│   │   │   ├── investigate_tools.py  # query_sandbox_db, read_logs, read_code, search_code, read_config, call_sandbox_api, run_reproduction
-│   │   │   ├── fix_tools.py       # propose_fix, run_tests, create_pr
-│   │   │   ├── prd_tools.py       # upsert_prd, update_requirement
-│   │   │   └── delivery_tools.py  # request_approval, create_ticket, update_ticket_status, notify, escalate
+│   │   │   ├── registry.py        # Tool(name, description, args_model, handler, permission, allowed_statuses, kind); execute()
+│   │   │   ├── case_tools.py      # respond_to_user, record_facts, classify, escalate, search_knowledge
+│   │   │   ├── investigate_tools.py  # query_sandbox_db, read_logs, read_file, search_code, call_sandbox_api
+│   │   │   ├── fix_tools.py       # attempt_fix (atomic pipeline)
+│   │   │   └── prd_tools.py       # update_prd, create_tickets
 │   │   ├── agent/
-│   │   │   ├── state.py           # STATUSES, TRANSITIONS, ALLOWED_TOOLS[status]
-│   │   │   ├── context.py         # build_context(case_id)
+│   │   │   ├── context.py         # build_context(case_id, event): fixed budget + first-turn retrieval
 │   │   │   ├── prompts.py         # system prompt sections (common / bug / pm)
-│   │   │   └── loop.py            # run_turn(case_id, event)
-│   │   ├── followups.py           # run_followups() — called by the admin endpoint
+│   │   │   └── loop.py            # run_turn(case_id, event, initiator) + per-case lock
+│   │   ├── followups.py           # rule-based reminders, no LLM — called by the admin endpoint
 │   │   └── routes/
 │   │       ├── cases.py  approvals.py  prds.py  tickets.py
 │   │       ├── notifications.py   audit.py   admin.py
 │   ├── tests/                     # pytest, deterministic, no LLM
 │   └── eval/
 │       ├── cases/*.yaml           # S1–S5 + extra cases
-│       ├── scripts/*.json         # scripted tool-call sequences for ScriptedProvider
+│       ├── recordings/*.json      # recorded or hand-written LLM responses for ReplayProvider
 │       └── run_eval.py
 ├── sandbox_template/              # pristine copy; copied to runtime/sandbox_repo on reset
 │   ├── collections_app/
@@ -69,15 +70,17 @@ credresolve-agent/
 
 ## 2. Database creation and initialization order
 `init_db()` runs `schema.sql` in this order. A table is created only after the tables it references:
+(v2: 16 tables, see `data_model.md`)
 1. `users`, `settings`
-2. `knowledge_docs`, then `knowledge_fts` (FTS5 virtual table) and its sync triggers
-3. `cases`
-4. `messages`, `case_facts`, `classifications`, `evidence`, `feedback`
-5. `fix_attempts`, then `pull_requests`
-6. `prds`, then `prd_versions` and `requirement_items`, then `conflicts`
-7. `tickets`, then `ticket_deps`
-8. `approvals`, `notifications`
-9. `audit_log`, `llm_calls`
+2. `cases`
+3. `knowledge_docs` (references cases), then `knowledge_fts` and its sync triggers
+4. `messages`, `case_facts`
+5. `agent_steps` (+ append-only triggers), `classifications`
+6. `fix_attempts` (+ outcome-final trigger)
+7. `prds`, `prd_versions` (+ read-only trigger), `requirement_items` (+ agreed-lock trigger)
+8. `tickets`
+9. `approvals` (+ PR-approval guard trigger), `notifications`
+10. `audit_log` (+ append-only triggers), then indexes
 
 Startup (`python -m app.seed --reset`): delete `runtime/` → `init_db()` → `PRAGMA foreign_keys=ON; journal_mode=WAL` → seed app data → copy `sandbox_template` to `runtime/sandbox_repo` → build `sandbox.db` from `seed_sandbox.sql` → `git init`, then commit "baseline" on `main`.
 
@@ -131,10 +134,11 @@ Each stage depends only on earlier stages.
 |---|---|---|---|---|---|
 | 0 | Skeleton (½ day) | Folders, `config.py`, `main.py`, `/api/health`, Vite app calling health | — | `uvicorn` + `npm run dev` show "backend ok, llm_configured: false" | Open in browser; `pytest` runs (0 tests) |
 | 1 | DB + RBAC + audit (1 day) | `schema.sql`, `db.py`, `seed.py`, `permissions.py`, `auth.py`, `audit.py`, case routes (create/list/get/post message — **message stored only**) | 0 | Create a case as riya via curl; pm can't post as riya; every write appears in audit | `test_db.py` (tables exist, FK on), `test_rbac.py` (every endpoint × role → 200/403), `test_audit.py` |
-| 2 | Sandbox + safety + investigate tools (1 day) | `sandbox_template`, `safety/*`, `sandbox_ops.reset`, `investigate_tools.py`, `registry.execute_tool` | 1 | Calling tools directly returns real evidence: SQL total ≠ dashboard CLI total (S1), `read_config` shows the window (S3) | `test_safety.py` (`../`, absolute paths, symlink, `DELETE`, `;` chaining, unknown command, timeout → all rejected), `test_investigate_tools.py` |
-| 3 | Fix pipeline (½ day) | `sandbox_ops` branch/edit/test/merge, `fix_tools.py`, `pull_requests`, engineer approve → merge | 2 | Apply `s1_correct_fix` → tests pass → PR record → engineer approves → merged to main | `test_fix_pipeline.py`: S1 correct passes; S5 naive **fails**; S5 correct passes; `create_pr` refused when tests failed; requester can't approve PR |
-| 4 | LLM interface + agent loop (1 day) | `llm/*`, `agent/state.py`, `context.py`, `prompts.py`, `loop.py`, `case_tools.py`, `llm_calls` logging; POST message now runs `run_turn` | 1–3 | With no key: 503 + banner. With ScriptedProvider: full S1 tool sequence runs end-to-end through the real executor | `test_agent_loop.py` (step cap, invalid tool → error fed back, tool not allowed in state → rejected, LLM error → retried then failed cleanly), `test_state.py`, scripted S1/S3/S5 runs |
-| 5 | PM path + delivery + follow-ups (1 day) | `prd_tools.py` (versions, agreed-item lock, conflicts), `delivery_tools.py`, approvals/tickets/notifications routes, validation & reopen, `followups.py`, admin endpoint | 4 | Scripted S2 produces a PRD v1 → PM approves → tickets; S4 conflict created, not overwritten; "Run follow-ups" nudges a stale approval | `test_prd_conflicts.py` (agreed text unchanged), `test_approvals.py`, `test_followups.py`, `test_reopen.py` |
+| 1b | Architecture-review changes ✅ | Schema v2 (16 tables, safety triggers), agent identity, `workflow.transition`, `trace.py` | 1 | DB-level guarantees and agent authorization proven | `test_agent_auth.py`, `test_trace.py`, `test_workflow.py`, `test_db_guards.py` |
+| 2 | Sandbox + safety + investigate tools (1 day) | `sandbox_template`, `safety/*`, `sandbox_ops.reset`, `investigate_tools.py`, `tools/registry.py` (Tool entries + executor: args → agent auth → phase → trace) | 1 | Calling tools directly returns real evidence: SQL total ≠ dashboard CLI total (S1), `read_config` shows the window (S3) | `test_safety.py` (`../`, absolute paths, symlink, `DELETE`, `;` chaining, unknown command, timeout → all rejected), `test_investigate_tools.py` |
+| 3 | Fix pipeline (½ day) | `sandbox_ops` stages + rollback, `attempt_fix` with the fix gate, engineer approve → merge | 2 | `s1_correct_fix` → passed → PR open → engineer approves → merged | `test_fix_pipeline.py`: S1 correct passes; S5 naive **fails and rolls back** (branch deleted, tree clean, no PR); S5 correct passes; injected failure at branch/edit/test/commit/rollback each leaves no approvable PR; non-matching `old_text` rejected before any write; gate rejects missing hypothesis, bad evidence and wrong status |
+| 4 | LLM interface + agent loop (1 day) | **First:** `llm/base.py` + `openai_compat.py` (live smoke test if a key exists). Then `replay.py`, `context.py`, `prompts.py`, `loop.py` (lock, budgets, escalation triggers), `case_tools.py`; POST message runs `run_turn` | 1–3 | No key: 503 + banner. Replay: full S1 sequence through the real executor | `test_provider.py` (malformed args, string vs object args, missing ids, missing usage, unsupported tools → clean errors, using canned HTTP responses), `test_agent_loop.py` (step cap, bad tool fed back, 3 errors in a row → escalate, phase gate, lock → 409), replay S1/S3/S5 |
+| 5 | PM path + delivery + follow-ups (1 day) | `prd_tools.py` (sections, snapshots, conflicted items), `create_tickets`, approvals/tickets/notifications routes, validation & reopen, rule-based `followups.py`, admin endpoint | 4 | Scripted S2 produces a PRD v1 → PM approves → tickets; S4 conflict created, not overwritten; "Run follow-ups" nudges a stale approval | `test_prd_conflicts.py` (agreed text unchanged), `test_approvals.py`, `test_followups.py`, `test_reopen.py` |
 | 6 | Frontend (1 day) | 4 screens: **Cases** (list + new), **Case detail** (chat + tabs: facts, classification history, evidence, fix attempts/PR diff, PRD versions, tickets, audit), **Inbox** (approvals, my tickets, notifications), **Admin** (reset demo, run follow-ups, failure toggles, cost/eval summary). User switcher in the header | 1–5 | All 5 scenarios can be clicked through (scripted or real LLM) | Manual click-through checklist per scenario; switch to riya and confirm the approve buttons get 403 from the backend |
 | 7 | Real provider + evaluation (½–1 day) | Provider adapter (when a key exists), `eval/run_eval.py`, YAML cases, results table | 4–5 | `python eval/run_eval.py` prints a pass rate per scenario, cost and latency | Eval runs 3× per case; results saved to `docs/eval_results.md` |
 | 8 | Wrap-up (½ day) | README, limitations, decision log, video | all | Submission-ready | Fresh clone → follow README → app runs |
@@ -164,7 +168,9 @@ All endpoints except `/health` require an `X-User-Token` header. The required pe
 | `GET /api/cases/{id}` [case.read] | Full case detail (messages, facts, classifications, evidence, attempts, PRs, PRD, tickets, approvals) |
 | `POST /api/cases/{id}/messages` [case.chat] | User reply → `run_turn` → agent reply |
 | `POST /api/cases/{id}/validate` [case.validate, requester only] | Accept → closed; reject → reopened |
-| `POST /api/cases/{id}/feedback` [feedback.create] | Mark an AI decision wrong + comment |
+| `POST /api/cases/{id}/feedback` [feedback.create] | Mark an AI decision wrong + comment → stored as a `lesson` knowledge doc |
+| `GET /api/cases/{id}/trace` [trace.read: pm/engineer/admin] | Agent steps with structured results (evidence) |
+| `POST /api/admin/export-recording` [admin] | Export a case's LLM responses for the ReplayProvider |
 | `GET /api/approvals?status=pending` [approval.read] | Filtered to the caller's role |
 | `POST /api/approvals/{id}/decide` [approval.decide + role must match `approver_role`] | Approve/reject; PR approval triggers merge; resumes the agent |
 | `GET /api/prds/{id}/versions`, `GET /api/prds/{id}/versions/{v}` [prd.read] | PRD history and diff |
@@ -180,7 +186,7 @@ All endpoints except `/health` require an `X-User-Token` header. The required pe
 
 ## 6. Key decisions in plain language
 - **Backend RBAC.** The browser can be edited by anyone, so a hidden button isn't security. The server looks up the user from the token and checks `ROLE_PERMISSIONS` on every route *and* inside `execute_tool()`. That way even the AI can't do something the user's role isn't allowed to do. *Interview:* "Where is the authorization check?" → one dict and one function, tested with an endpoint × role matrix.
-- **Provider interface.** The agent calls `provider.chat(messages, tools)` and gets back text and/or tool calls. It doesn't care which company's model answered. With no key, the provider raises a clear error instead of pretending. The Scripted provider is a *test double*, like a mock: it replays fixed tool calls so the surrounding code can be tested. It proves the plumbing, not the intelligence.
+- **Provider interface.** The agent calls `provider.chat(messages, tools)` and gets back text and/or tool calls. It doesn't care which company's model answered. With no key, the provider raises a clear error instead of pretending. The Replay provider is a *test double*, like a mock: it replays recorded or hand-written LLM responses so the surrounding code can be tested. It proves the plumbing, not the intelligence.
 - **Safe subprocess.** `shell=False` with a list of arguments means user or AI text can never become a shell command. An allow-list means only `pytest`, a few `git` subcommands and the sandbox CLI can run. A timeout means a hung test can't freeze the app.
 - **Path guard.** Turning a path into its absolute form and checking it starts with the sandbox folder blocks tricks like `../../backend/app/auth.py`.
 - **Search-and-replace edits instead of diffs.** The AI must quote the exact old text. If it doesn't match, the edit fails clearly. That is easier to validate than a malformed patch.

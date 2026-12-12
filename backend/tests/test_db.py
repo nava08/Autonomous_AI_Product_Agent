@@ -5,18 +5,20 @@ import pytest
 from app.db import get_conn
 
 EXPECTED_TABLES = {
-    "users", "settings", "knowledge_docs", "cases", "messages", "case_facts",
-    "classifications", "evidence", "feedback", "fix_attempts", "pull_requests",
-    "prds", "prd_versions", "requirement_items", "conflicts", "tickets",
-    "ticket_deps", "approvals", "notifications", "audit_log", "llm_calls",
+    "users", "settings", "cases", "knowledge_docs", "messages", "case_facts",
+    "agent_steps", "classifications", "fix_attempts", "prds", "prd_versions",
+    "requirement_items", "tickets", "approvals", "notifications", "audit_log",
 }
 
 
-def test_all_tables_created(client):
+def test_exactly_the_planned_tables_exist(client):
+    """16 regular tables + the knowledge_fts index (FTS5 adds its own internal
+    'knowledge_fts_*' tables, which are not ours and are excluded here)."""
     with get_conn() as conn:
-        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert EXPECTED_TABLES <= names
-    assert "knowledge_fts" in names
+        names = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'knowledge_fts_%'")}
+    assert names == EXPECTED_TABLES | {"knowledge_fts"}
+    assert len(EXPECTED_TABLES) == 16
 
 
 def test_foreign_keys_enforced(client):

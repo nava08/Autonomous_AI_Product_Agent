@@ -2,12 +2,14 @@
 
 Design docs are in [`docs/`](docs/). The build follows `docs/implementation_plan.md`, stage by stage.
 
-## Current status: Stage 1 complete
+## Current status: Stage 1 + architecture-review changes complete
 | Capability | Status |
 |---|---|
 | Health endpoint, React + Vite shell | Implemented |
-| SQLite schema (all tables), seed data, append-only audit log | Implemented |
+| SQLite schema v2 (16 tables) with safety triggers, seed data, append-only audit log and trace | Implemented |
 | Backend RBAC (token → user → role permission check) | Implemented |
+| Agent identity (`authorize_agent`: capability + same case + initiator's case access) | Implemented (used by the tool executor from Stage 2/4) |
+| `workflow.transition()` and trace/evidence validation | Implemented (called by agent tools from Stage 3/4) |
 | Create/list/read cases, post messages | Implemented (messages are **stored only**) |
 | AI agent | **Not connected yet** (Stage 4). The API returns `agent_status: "not_connected"`; no fake replies |
 | Sandbox app, investigation tools, fixes, PRDs, tickets, approvals | Planned (Stages 2–5) |

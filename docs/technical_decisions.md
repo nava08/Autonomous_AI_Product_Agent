@@ -53,14 +53,14 @@ Format: **Why needed · Why not simpler · How · Interview point**
 ## TD-9 Observability via own tables
 - **Why:** Audit, cost and latency requirements.
 - **Why not LangSmith/Datadog:** Extra dependency. Tables are enough and are queryable in the UI.
-- **How:** `audit_log` and `llm_calls`, written inside `execute_tool()` and `llm()`.
+- **How:** `audit_log` and `agent_steps` (superseded `llm_calls`, see TD-15), written by `workflow`/routes and the tool executor.
 
-## TD-10 Follow-ups via periodic job
+## TD-10 Follow-ups via periodic job (superseded by D-5 and TD-20: manual, rule-based)
 - **How:** A background asyncio task (or an admin "run follow-ups" button) every N min finds cases waiting more than X on approval, tickets or validation, then calls `run_turn` with a system event. The agent decides whether to nudge, update the requester or escalate.
 - **Why not Celery/queues:** One process is enough.
 
 ## Revisions after Phase 1 review (approved decisions)
-- **D-1 Provider interface.** `LLMProvider.chat(messages, tools) -> LLMResponse(text, tool_calls, usage)`. The agent only knows this interface. Implementations: `NotConfiguredProvider` (clear error), `ScriptedProvider` (tests only), and a real adapter later. *Why:* adding an API key later changes one file, not the agent.
+- **D-1 Provider interface.** `LLMProvider.chat(messages, tools) -> LLMResponse(text, tool_calls, usage)`. The agent only knows this interface. Implementations: `NotConfiguredProvider` (clear error), `ScriptedProvider` (tests only; superseded by `ReplayProvider`, TD-20), and a real adapter later (TD-17). *Why:* adding an API key later changes one file, not the agent.
 - **D-2** Plain `sqlite3` + `schema.sql`. **D-3** Two deterministic seeded bugs. **D-4** Fictional 08:00–19:00 rule. **D-5** Manual "Run follow-ups" action (TD-10 scheduler removed). **D-6** Local git + DB PR records. **D-7** Deployment deferred. **D-8** React + Vite, 4 screens, no router library.
 
 ## TD-11 Sandbox safety layer
@@ -76,6 +76,18 @@ Format: **Why needed · Why not simpler · How · Interview point**
 
 ## TD-12 Deterministic S1/S5 tests
 - Bugs are seeded in fixed code with fixed data. Patch fixtures go through the real pipeline, so pytest asserts the exact outcome: the S1 correct fix passes; the S5 naive fix fails then escalates; the S5 correct fix passes.
+
+## Architecture review decisions (approved, with corrections) — see `architecture_review.md`
+| ID | Decision | Rejected alternative and why |
+|---|---|---|
+| TD-13 | **Agent identity:** non-login `agent` actor with `AGENT_PERMISSIONS`. Every action also needs the target case to be the turn's case, and the **initiating human** to have access to it | Using the human's role directly (ambiguous; a requester can't fix code). A "super-agent" with full access (it could reach cases its user can't see) |
+| TD-14 | **Code performs mandatory consequences** (tests, PR, approvals, notifications); 13 tools | 25 fine-grained tools (the LLM could skip tests or open a PR on failure, and selection gets less accurate) |
+| TD-15 | **Trace = evidence:** `agent_steps` stores sanitized, bounded `result_json` + excerpt; decisions cite `E<id>`, validated for ownership | Separate evidence table filled by the LLM (unverifiable). Merging with `audit_log` (mixes how vs who) |
+| TD-16 | **Fix gate is multi-condition**: bug classification, valid evidence, hypothesis, status, authorization, attempt limit, clean sandbox. Confidence is only recorded. **Escalation triggers in code** | A confidence threshold as the gate (LLM confidence is poorly calibrated) |
+| TD-17 | **Neutral message format + defensive OpenAI-compatible adapter** (httpx) | A vendor SDK per provider (lock-in). Assuming compatible servers behave the same (they differ on `tool_choice`, argument encoding, usage fields) |
+| TD-18 | **Safety rules in the DB too:** triggers and CHECKs for PR-only-on-pass, outcome-final, agreed-lock, append-only logs, human-only decisions | Code-only checks (a single bug could break them) |
+| TD-19 | **Schema 21 → 16 tables** | Keeping 1:1 or derivable tables (`pull_requests`, `conflicts`, `llm_calls`, …) |
+| TD-20 | **Rule-based follow-ups**, per-case lock, replay provider, fixed-budget context | LLM-driven follow-ups (cost, non-deterministic). Background scheduler |
 
 ## Recommended stack
 | Layer | Choice |

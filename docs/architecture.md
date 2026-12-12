@@ -1,52 +1,89 @@
-# Architecture (v2, revised with decisions D-1 to D-8)
+# Architecture — v3 (after the architecture review)
 
 ## 1. Overview
-One FastAPI backend contains:
-- **one agent**: an LLM tool-calling loop that talks to the LLM only through a **provider interface**
-- **SQLite**, used through plain `sqlite3`
-- a **sandbox Collections app** in a local git repo, which the agent investigates and patches
+One FastAPI service runs:
+- **one agent**: a controller loop plus a tool executor working from a single tool registry
+- a **workflow module** that alone changes case status
+- **SQLite** as the memory
+- a **sandbox** that is the only code the agent may change
 
-A small React + Vite interface sits on top. Everything runs locally; deployment is deferred.
+A React + Vite interface sits on top. Everything runs locally; deployment is deferred.
 
 ```mermaid
-flowchart LR
-  UI[React + Vite UI] -->|REST + X-User-Token| API[FastAPI routes]
-  API --> AUTH[auth.py<br/>token → user → role check]
-  AUTH --> AG[Agent loop]
-  AG --> PI[LLM provider interface]
-  PI -.-> P1[Real provider adapter<br/>FUTURE: when key available]
-  PI -.-> P0[NotConfigured provider<br/>returns clear error]
-  PI -.-> PT[Scripted provider<br/>TESTS ONLY]
-  AG --> TR[Tool executor<br/>RBAC + state guard + audit]
-  TR --> DB[(app.db)]
-  TR --> SAFE[Safety layer<br/>path guard · SQL guard · safe runner]
+flowchart TB
+  UI[React + Vite] -->|REST + X-User-Token| API[FastAPI routes<br/>human RBAC]
+  API -->|approval decisions, validation| WF
+  API -->|events + initiating user| CTRL
+
+  subgraph Agent
+    CTRL[Agent controller<br/>run_turn · step budget · per-case lock]
+    CTX[Context builder<br/>fixed budget · first-turn retrieval]
+    PROV[LLM provider interface<br/>neutral messages · tool use required]
+    EXE[Tool executor<br/>validate args → agent capability + case access<br/>→ phase gate → evidence check → run → trace]
+    REG[Tool registry<br/>13 tools · Pydantic args]
+  end
+
+  CTRL --> CTX
+  CTRL --> PROV
+  PROV --> OAI[OpenAI-compatible adapter<br/>httpx]
+  PROV --> REP[Replay provider<br/>tests · eval · demo fallback]
+  CTRL --> EXE --> REG
+  EXE --> WF[workflow.py<br/>transition · approvals · escalation triggers]
+  EXE --> SAFE[Safety layer<br/>path guard · SQL guard · safe runner]
   SAFE --> SB[Sandbox repo<br/>code · logs · sandbox.db · tests]
-  ADM[Admin: Run follow-ups button] --> AG
+  EXE --> TRACE[(agent_steps<br/>trace + evidence)]
+  WF --> AUD[(audit_log<br/>business events)]
+  FU[followups.py<br/>rules, no LLM] --> WF
+  CTX --> DB[(app.db)]
 ```
 
-## 2. Components and status
+## 2. Module ownership (no overlaps)
+| Module | Owns | Never does | Stage |
+|---|---|---|---|
+| `routes/` + `auth.py` | Human RBAC, HTTP | Agent logic | 1 ✅ |
+| `permissions.py` | Role permissions, agent capabilities, `authorize_agent()` | — | 1 ✅ |
+| `workflow.py` | `transition()` (only writer of `cases.status`), approvals, escalation triggers | Call the LLM | 1 ✅ (transition) / 3–5 |
+| `trace.py` | `agent_steps` writes, sanitizing, evidence validation | Decide anything | 1 ✅ |
+| `safety/` | All file, SQL and subprocess access to the sandbox | Know about cases | 2 |
+| `tools/` (registry + executor) | Argument validation, authorization, phase gate, tracing | Business rules, status writes | 3–4 |
+| `agent/loop.py`, `context.py` | LLM ↔ tool cycle, budgets, lock, prompt building | Status writes, permission logic | 4 |
+| `llm/` | Neutral format ↔ provider format | Tool logic | 4 |
+| `followups.py` | Reminder rules | LLM calls | 5 |
 
+## 3. Agent identity
+The agent is an actor called `agent`, **not a user row**. Every tool call is allowed only if all three hold:
+1. `AGENT_PERMISSIONS` contains the capability (never a human-only permission such as `approval.decide`)
+2. the target case is the case the turn is running for
+3. the **human who started the turn** may access that case
+
+So the agent never sees more than the person it is working for, and because `approvals.decided_by` must reference `users`, it can never approve anything.
+
+## 4. LLM provider layer
+- **Neutral message format:** `{role: system|user|assistant|tool, content, tool_calls[{id, name, arguments}], tool_call_id}`. Adapters convert to and from provider formats; the loop never sees provider specifics.
+- **`OpenAICompatibleProvider`** (httpx, no SDK): one adapter for any server exposing the OpenAI-style chat-completions + tools API. **Compatible providers are not assumed identical.** The adapter:
+  - checks the response shape and returns a typed `LLMResponse(tool_calls, text, usage, error)` instead of raising on surprises
+  - handles arguments returned as a JSON string, as an object, or as invalid JSON (→ a validation error fed back to the LLM)
+  - generates missing tool-call ids
+  - accepts absent `usage` (cost recorded as unknown)
+  - detects "tool calling unsupported" (HTTP 400 mentioning tools, or a text-only reply to a tool-required request) → `provider_unsupported`
+  - configurable per provider via environment variables: base URL, model, whether `tool_choice: "required"` is sent, request timeout
+- **`ReplayProvider`**: returns recorded responses (from `agent_steps` exports or hand-written files). Used by tests, evaluation regressions and as a clearly labelled demo fallback.
+- **`NotConfiguredProvider`**: returns `llm_not_configured`; no fake answers.
+
+## 5. Components and status
 | Component | Status |
 |---|---|
-| FastAPI routes, RBAC checked in the backend | **Real** |
-| Agent loop, tool executor, state guard | **Real** |
-| LLM provider interface | **Real** interface. The actual provider adapter is **future** work, waiting on an API key |
-| Scripted provider | **Test fixture only**. It replays fixed tool calls so the loop can be tested deterministically. It is never shown as the AI. |
-| SQLite app state, audit log, full-text (FTS5) knowledge search | **Real** |
-| Sandbox Collections app (code, logs, DB, pytest) | **Real code, fictional business** |
-| Sandbox "API" | **Real**. A CLI entry point (`python -m collections_app.cli dashboard --date …`) that returns JSON. It runs through the safe runner, so no second server is needed. |
-| Git branches + database PR records + merge after approval | **Real git, simulated PR platform** (no GitHub) |
-| Tickets | **Simulated Jira** (database table) |
-| Notifications | **Simulated email/Slack** (in-app inbox) |
-| Follow-ups | **Real**, triggered manually by an admin button (no background scheduler) |
-| Deployment | **Future** (after it works locally) |
+| Routes, human RBAC, audit log, schema with safety triggers, `workflow.transition`, `trace` + evidence validation, agent identity | **Implemented** |
+| Agent loop, registry, context builder, provider adapters | Planned (Stage 4). Adapter first, as soon as credentials exist |
+| Sandbox Collections app, safety layer | Planned (Stage 2). Real code, fictional business |
+| Git branches + PR records in `fix_attempts` | Planned (Stage 3). Real git, **simulated PR platform** |
+| Tickets / notifications | **Simulated** Jira / email / Slack |
+| Follow-ups | Rule-based, manually triggered (Stage 5) |
+| Deployment | Future |
 
-## 3. Request lifecycle (bug)
-Requester sends a message. `POST /cases/{id}/messages` calls `run_turn()`, which loops through LLM decision → tool → result until the agent asks a question or needs an approval. The reply is returned in the same HTTP response, which is synchronous and simple. If the provider isn't configured, the message is saved and the API returns `503 llm_not_configured`. There is no fake reply.
-
-## 4. Architectural rules
-1. **One agent, many tools.** The mode (bug or PM) comes from the case category and changes the prompt section and the allowed tools.
-2. **The LLM proposes, code decides.** Every tool call passes the role check, then the state check, then the safety check, then the audit log.
-3. **The database is the memory.** Each turn rebuilds context from the DB, so a crash can resume.
-4. **RBAC lives in the backend.** The UI user switcher only changes which token is sent, and the server checks every request and every tool call.
-5. **The sandbox is the only writable codebase.** All file and subprocess access goes through `safety/`. There is no merge tool for the agent.
+## 6. Rules
+1. One agent, 13 tools. The mode comes from the case phase.
+2. The LLM proposes; code validates and performs the consequences.
+3. The DB is the memory; every turn rebuilds context, so a crash can resume.
+4. Safety-critical rules are enforced in the database as well as in code.
+5. The sandbox is the only writable codebase; the agent has no merge or approve ability.

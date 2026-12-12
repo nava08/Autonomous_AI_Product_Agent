@@ -1,59 +1,76 @@
-# Data Model (SQLite)
+# Data Model (SQLite) — v2
 
 Two databases:
-- **app.db**: the platform's state (below).
-- **sandbox.db**: the fake Collections app data (payments, accounts, call_logs, config). The agent can only read it.
+- **app.db**: platform state, **16 tables + 1 full-text index** (`backend/app/schema.sql`).
+- **sandbox.db**: fictional Collections data. The agent only ever reads it, through a read-only connection (Stage 2).
 
 ```mermaid
 erDiagram
   users ||--o{ cases : raises
   cases ||--o{ messages : has
   cases ||--o{ case_facts : "known facts"
-  cases ||--o{ classifications : "history"
-  cases ||--o{ evidence : collects
-  cases ||--o{ fix_attempts : tries
+  cases ||--o{ agent_steps : "trace + evidence"
+  cases ||--o{ classifications : history
+  cases ||--o{ fix_attempts : "tries (PR on passed)"
   cases ||--o| prds : produces
-  prds ||--o{ prd_versions : versions
+  prds ||--o{ prd_versions : snapshots
   prds ||--o{ requirement_items : contains
-  requirement_items ||--o{ conflicts : "may have"
+  requirement_items ||--o| requirement_items : "conflicts_with"
   cases ||--o{ tickets : creates
-  tickets ||--o{ ticket_deps : "blocked by"
+  tickets ||--o| tickets : "blocked_by"
   cases ||--o{ approvals : needs
+  users ||--o{ approvals : "decides (humans only)"
   cases ||--o{ notifications : sends
   cases ||--o{ audit_log : records
-  cases ||--o{ llm_calls : costs
-  cases ||--o{ feedback : receives
+  cases ||--o{ knowledge_docs : "case index + lessons"
 ```
 
-## Tables (key columns only)
-
+## Tables
 | Table | Key columns | Purpose |
 |---|---|---|
-| `users` | id, name, role (`requester/pm/engineer/admin`), api_token | RBAC |
-| `cases` | id, requester_id, title, status, category, duplicate_of, confidence, step_budget_used, created_at, updated_at | One row per reported problem; the workflow state |
-| `messages` | id, case_id, author_type (`user/agent/system`), author_id, content, created_at | Conversation history |
-| `case_facts` | id, case_id, key, value, source (`user/tool/doc`), message_id | **Structured memory**: what is already known. Prevents redundant questions. |
-| `classifications` | id, case_id, category, rationale, confidence, evidence_ids, created_at | Full history, so reclassification is visible (S3) |
-| `evidence` | id, case_id, tool, query, result_summary, raw_ref | Logs, DB rows and code snippets found |
-| `fix_attempts` | id, case_id, attempt_no, hypothesis, diff, test_output, passed, branch | S5 retry history |
-| `prds` | id, case_id, status (`draft/in_review/approved`), current_version | |
-| `prd_versions` | id, prd_id, version, content_md, change_summary, created_by | Never updated in place |
-| `requirement_items` | id, prd_id, text, status (`proposed/agreed/superseded/conflicted`), source_user_id, agreed_by | Agreed items are locked (S4) |
-| `conflicts` | id, item_id, new_text, new_source_user_id, status (`open/resolved`), resolution, resolved_by | S4 |
-| `pull_requests` | id, case_id, fix_attempt_id, branch, summary, diff_text, test_output, status (`open/approved/merged/rejected`), reviewed_by | Database-backed PR record (D-6) |
-| `settings` | key, value | Admin failure-injection toggles (e.g. `force_llm_error`) |
-| `tickets` | id, case_id, title, description, assignee_id, status (`open/in_progress/blocked/done/reopened`) | Simulated Jira |
-| `ticket_deps` | ticket_id, depends_on_id | Blockers |
-| `approvals` | id, case_id, type (`prd/pr/reclassification/conflict`), target_id, approver_role, status, decided_by, comment | Human-in-the-loop gate |
-| `notifications` | id, case_id, to_user_id, body, read | Simulated follow-ups |
-| `knowledge_docs` + `knowledge_fts` | id, type (`doc/business_rule/resolved_case/prd`), title, body, valid_from, superseded_by | FTS5 keyword search. `superseded_by` handles outdated info. |
-| `feedback` | id, case_id, target (`classification/prd/fix`), verdict, comment, user_id | Human corrections, retrieved later as lessons |
-| `audit_log` | id, case_id, actor (`agent/user:<id>`), action, details_json, created_at | Append-only |
-| `llm_calls` | id, case_id, model, input_tokens, output_tokens, cost_usd, latency_ms, error | Cost and latency observability |
+| `users` | id, username, role, api_token | **Humans only.** The agent is not a user, so it can never be `approvals.decided_by` |
+| `settings` | key, value | Failure-injection toggles, sandbox "dirty" flag |
+| `cases` | id, requester_id, title, status (8 values), category, confidence, duplicate_of | Workflow state. `status` is changed only by `workflow.transition()` |
+| `knowledge_docs` + `knowledge_fts` | doc_type (`doc/business_rule/resolved_case/prd/case/lesson`), title, body, case_id, created_by, valid_from, superseded_by | One searchable store for docs, rules, past and open cases (duplicates) and human-feedback lessons |
+| `messages` | case_id, author_type, author_id, content | Conversation |
+| `case_facts` | case_id, key, value, source, UNIQUE(case_id, key) | Structured memory, so the agent doesn't re-ask |
+| `agent_steps` | case_id, turn_id, step_no, kind (`llm/tool`), tool_name, reason, args_json, **result_json**, result_excerpt, is_evidence, ok, error, tokens, cost, latency | **Execution trace and evidence store.** Append-only |
+| `classifications` | case_id, category, rationale, confidence (0–1), evidence_refs | History (S3 reclassification) |
+| `fix_attempts` | case_id, attempt_no, hypothesis, evidence_refs, confidence, edits_json, branch, status, failure_stage, rolled_back, test_output, diff_text, pr_status, pr_summary, reviewed_by | Fix attempts, each with its PR record |
+| `prds` | case_id, status, **sections_json**, current_version | Live PRD content |
+| `prd_versions` | prd_id, version, content_md, change_summary, created_by | Read-only rendered snapshots |
+| `requirement_items` | prd_id, text, status (`proposed/agreed/conflicted/superseded/rejected`), conflicts_with_id, source_user_id, agreed_by | Requirements and conflicts (S4) |
+| `tickets` | case_id, title, description, assignee_id, status, blocked_by_id | Simulated Jira |
+| `approvals` | case_id, approval_type, target_id, approver_role, status, decided_by, comment | Human-in-the-loop gate |
+| `notifications` | case_id, to_user_id, body, is_read | Simulated messaging |
+| `audit_log` | case_id, actor, action, details_json | **Business events** (status changes, approvals, permission denials). Append-only |
 
-## Case status values
-`gathering → classified → investigating | defining_requirements → awaiting_approval → in_delivery → awaiting_validation → closed` plus `escalated`, `reopened`, `duplicate`.
+**Removed in v2:** `evidence` and `llm_calls` (now `agent_steps`), `pull_requests` (now part of `fix_attempts`), `conflicts` (now `requirement_items`), `feedback` (now `knowledge_docs` lessons), `ticket_deps` (now `tickets.blocked_by_id`).
+
+## Rules enforced by the database itself
+| Rule | Mechanism |
+|---|---|
+| Audit log and trace can't be edited or deleted | `BEFORE UPDATE/DELETE` triggers |
+| Only a **passed** fix attempt can have a PR | `CHECK (pr_status = 'none' OR status = 'passed')` |
+| A finished attempt's outcome can't change (failed → passed) | trigger `fix_status_final` |
+| A PR approval needs a passed attempt with an open PR **on the same case** | trigger `pr_approval_requires_passed_attempt` |
+| A fix attempt has a non-blank root-cause hypothesis | `CHECK` |
+| A decided approval has a human decider | `CHECK (status = 'pending' OR decided_by IS NOT NULL)` + FK to `users` |
+| An agreed requirement's text is locked | trigger `agreed_item_locked` |
+| A conflict points at the item it contradicts | `CHECK` |
+| PRD snapshots are read-only | trigger |
+| Valid enums (roles, statuses, categories) | `CHECK` |
+
+## Rules enforced in code (and why not in SQL)
+- **Evidence ownership:** `trace.validate_evidence_refs()` checks each reference exists, belongs to this case, succeeded and is an evidence step. References are stored as JSON lists, so this check lives in code; it runs before every insert that cites evidence.
+- **Status transitions:** `workflow.TRANSITIONS`. Readable as a Python dict, and easy to change live.
+
+## Trace vs audit log
+- **`agent_steps`** records *how the agent worked*: every LLM call and tool call, arguments, structured results, errors, cost. Reviewers check decisions against `result_json`.
+- **`audit_log`** records *what happened and who decided*: status changes, approvals, permission denials, created cases.
+
+They are kept separate because they answer different questions and are read by different people.
 
 ## Interview notes
-- **Why `case_facts` and not just chat history?** History is long and costly to resend. Facts are a compact, explicit "what we know" list that the agent checks before asking anything (the anti-redundancy requirement).
-- **Why version tables instead of UPDATE?** It gives auditability and lets you prove nothing agreed was overwritten.
+- **Why `case_facts`?** It's a compact, explicit "what we know" list, cheaper than resending the whole history, and it prevents redundant questions.
+- **Why put rules in triggers?** They hold even if application code has a bug. The worst outcomes (an approvable failed fix, an overwritten agreed requirement, an edited audit trail) are made impossible, not just discouraged.

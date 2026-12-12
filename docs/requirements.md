@@ -29,7 +29,7 @@ Source: CredResolve "Autonomous AI Product & Engineering Agent" assignment (§ r
 | NFR-4 | Persistent memory and workflow state | SQLite tables (`cases`, `case_facts`, …) |
 | NFR-5 | Human-in-the-loop | `approvals` table that gates PRDs, PRs and reclassifications |
 | NFR-6 | RBAC | 4 roles, checked in the tool executor and API |
-| NFR-7 | Observability and audit | `audit_log` and `llm_calls` (tokens, latency, cost) |
+| NFR-7 | Observability and audit | `audit_log` (business events) and `agent_steps` (trace: tokens, latency, cost, evidence) |
 | NFR-8 | Failure handling and recovery | Retries, step budget, fix-attempt limit, escalation, resumable state |
 | NFR-9 | AI evaluation | Scripted scenario suite with scored metrics |
 | NFR-10 | Latency and cost awareness | Token and cost logging per call, cheap model for simple steps, step caps |
