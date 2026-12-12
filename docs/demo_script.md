@@ -23,4 +23,4 @@ disappears and new cases use the real model.
    explanation. As **Dev**, update a ticket. As **Admin**, run follow-ups with +30 h.
 8. **Failure handling (30 s).** Raise a new case with no key configured: the case is saved, agent status *failed*,
    Retry. Mention budgets: 8 steps, 12 tool calls, 60k tokens, $0.05 per turn.
-9. **Close (30 s).** `pytest` (424 tests), browser tests (11), `eval/run_eval` results, `docs/limitations.md`.
+9. **Close (30 s).** `pytest` (424 tests: 413 backend + 11 browser), `eval/run_eval` results, `docs/limitations.md`.

@@ -13,7 +13,7 @@ Humans make every approval. The AI can propose but never approve, merge or chang
 |---|---|
 | Stack | Python 3.11+ / FastAPI / SQLite (plain SQL) · React + Vite (no UI libraries) · OpenRouter (OpenAI-compatible) |
 | Model | `anthropic/claude-haiku-5.5`, verified live (`docs/llm_verification.md`) |
-| Tests | 424 backend tests (incl. all five scenarios in replay mode) + 11 browser tests against the real server |
+| Tests | 424 in total: 413 backend tests (incl. all five scenarios in replay mode) + 11 browser tests against the real server |
 | Docs | `docs/`: architecture, data model, agent workflow, decision log, evaluation, limitations, demo script |
 
 ## Quick start (one command)
@@ -73,8 +73,8 @@ A narrated version for the demo video is in `docs/demo_script.md`.
 ## Tests and evaluation
 ```bash
 cd backend
-python -m pytest -q                      # 424 tests: unit, API, safety, pipeline, agent loop, scenarios (replay)
-python -m pytest ui_tests -q             # 11 browser tests (needs frontend/dist and Chrome/Chromium + playwright)
+python -m pytest -q                      # 424 tests = 413 backend + 11 browser tests (browser tests skip if frontend/dist is missing)
+python -m pytest ui_tests -q             # only the 11 browser tests (needs frontend/dist and Chrome/Chromium + playwright)
 python -m eval.run_eval                  # replay evaluation → docs/eval_results_replay.md
 python -m eval.run_eval --mode live --repeat 3   # real model → docs/eval_results_live.md
 ```
