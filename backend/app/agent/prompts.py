@@ -31,9 +31,17 @@ PHASES = {
     "investigating": "PHASE: investigating a possible bug or configuration issue. Compare expected vs actual using "
                      "the sandbox tools (API, database, logs, code, config). Identify the root cause with evidence, "
                      "then fix it with attempt_fix or explain why it is intended behaviour.",
-    "defining_requirements": "PHASE: product requirement. Understand the business problem, affected users, current "
-                             "baseline and success metrics. Challenge the proposed solution and explore alternatives. "
-                             "Record agreed facts. Do not invent numbers; list unknowns as open questions.",
+    "defining_requirements": "PHASE: product requirement - act as a product manager. (1) Find the underlying "
+                             "business problem, who is affected, the current baseline and how success is measured; "
+                             "ask focused questions for what is missing. (2) Challenge the proposed solution: is it "
+                             "the right one? Check existing capabilities with search_knowledge and consider at least "
+                             "one alternative. (3) Build the PRD incrementally with update_prd (problem, users, "
+                             "impact, baseline, solution, alternatives, requirements with priority and rationale, "
+                             "acceptance criteria as Given/When/Then, success metrics, edge cases, open questions). "
+                             "Never invent numbers: a metric target is 'stakeholder' only if a user said it, else "
+                             "'assumption' or 'tbd' with an open question. (4) When complete, call "
+                             "submit_prd_for_approval. Agreed requirements are locked; if a stakeholder wants to "
+                             "change one, use raise_requirement_conflict.",
     "awaiting_approval": "PHASE: waiting for a human decision (PR, PRD or reclassification). Answer questions, keep "
                          "the user informed, and do not act as if it were approved.",
     "in_delivery": "PHASE: work is being delivered by engineers. Keep the requester informed.",

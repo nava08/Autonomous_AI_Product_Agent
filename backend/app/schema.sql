@@ -180,6 +180,7 @@ CREATE TABLE IF NOT EXISTS prds (
     status          TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'in_review', 'approved')),
     sections_json   TEXT NOT NULL DEFAULT '{}',
     current_version INTEGER NOT NULL DEFAULT 0,
+    approved_version INTEGER,                -- the exact version a PM approved; any later version needs a new approval
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -198,11 +199,16 @@ CREATE TRIGGER IF NOT EXISTS prd_versions_no_update BEFORE UPDATE ON prd_version
     SELECT RAISE(ABORT, 'prd_versions are read-only snapshots');
 END;
 
--- A conflict is a 'conflicted' item that points at the agreed item it contradicts.
+-- A conflict is a 'conflicted' item that points at the item it contradicts.
+-- item_key (R1, R2...) names the logical requirement; edits keep the key and add a new row,
+-- so the full history of every requirement is preserved.
 CREATE TABLE IF NOT EXISTS requirement_items (
     id               INTEGER PRIMARY KEY,
     prd_id           INTEGER NOT NULL REFERENCES prds(id),
+    item_key         TEXT NOT NULL,
     text             TEXT NOT NULL,
+    priority         TEXT NOT NULL DEFAULT 'should' CHECK (priority IN ('must', 'should', 'could')),
+    rationale        TEXT,                    -- why the stakeholder wants it (kept for conflicts)
     status           TEXT NOT NULL DEFAULT 'proposed'
                          CHECK (status IN ('proposed', 'agreed', 'conflicted', 'superseded', 'rejected')),
     conflicts_with_id INTEGER REFERENCES requirement_items(id),
@@ -215,6 +221,10 @@ CREATE TABLE IF NOT EXISTS requirement_items (
 );
 
 -- An agreed requirement's text can never be silently overwritten (S4).
+-- At most one ACTIVE row per requirement key (history rows are superseded/rejected/conflicted).
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_requirement ON requirement_items(prd_id, item_key)
+    WHERE status IN ('proposed', 'agreed');
+
 CREATE TRIGGER IF NOT EXISTS agreed_item_locked BEFORE UPDATE OF text ON requirement_items
 WHEN OLD.status = 'agreed' BEGIN
     SELECT RAISE(ABORT, 'agreed requirement text is locked; raise a conflict instead');
@@ -229,6 +239,10 @@ CREATE TABLE IF NOT EXISTS tickets (
     assignee_id   INTEGER REFERENCES users(id),
     status        TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'blocked', 'done', 'reopened')),
     blocked_by_id INTEGER REFERENCES tickets(id),
+    requirement_refs    TEXT,                -- JSON list of requirement keys (R1...)
+    acceptance_criteria TEXT,                -- JSON list of acceptance-criterion ids (AC1...)
+    prd_version   INTEGER,                   -- the approved PRD version the ticket implements
+    created_by    TEXT,                      -- 'agent' or 'user:<id>'
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -240,13 +254,15 @@ CREATE TABLE IF NOT EXISTS approvals (
     case_id       INTEGER NOT NULL REFERENCES cases(id),
     approval_type TEXT NOT NULL CHECK (approval_type IN ('prd', 'pr', 'reclassification', 'conflict')),
     target_id     INTEGER,               -- prds.id / fix_attempts.id / classifications.id / requirement_items.id
+    target_version INTEGER,              -- for PRD approvals: the exact PRD version being approved
     approver_role TEXT NOT NULL CHECK (approver_role IN ('pm', 'engineer', 'admin')),
-    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    -- superseded = the PRD changed after this approval was requested; it can no longer be decided
+    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'superseded')),
     decided_by    INTEGER REFERENCES users(id),
     comment       TEXT,
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
     decided_at    TEXT,
-    CHECK (status = 'pending' OR decided_by IS NOT NULL)
+    CHECK (status IN ('pending', 'superseded') OR decided_by IS NOT NULL)
 );
 
 -- Rule 3: a PR approval can only exist for a PASSED attempt with an OPEN PR on the same case.

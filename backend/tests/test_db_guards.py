@@ -82,11 +82,12 @@ def test_agreed_requirement_text_is_locked(client):
     case_id = make_case()
     with get_conn() as conn:
         prd = conn.execute("INSERT INTO prds (case_id) VALUES (?)", (case_id,)).lastrowid
-        item = conn.execute("INSERT INTO requirement_items (prd_id, text, status, agreed_by) "
-                            "VALUES (?, 'Format: CSV', 'agreed', 3)", (prd,)).lastrowid
+        item = conn.execute("INSERT INTO requirement_items (prd_id, item_key, text, status, agreed_by) "
+                            "VALUES (?, 'R1', 'Format: CSV', 'agreed', 3)", (prd,)).lastrowid
     with pytest.raises(sqlite3.IntegrityError, match="locked"):
         with get_conn() as conn:
             conn.execute("UPDATE requirement_items SET text = 'Format: PDF' WHERE id = ?", (item,))
     with pytest.raises(sqlite3.IntegrityError):  # a conflict must point at what it contradicts
         with get_conn() as conn:
-            conn.execute("INSERT INTO requirement_items (prd_id, text, status) VALUES (?, 'PDF', 'conflicted')", (prd,))
+            conn.execute("INSERT INTO requirement_items (prd_id, item_key, text, status) "
+                         "VALUES (?, 'R1', 'PDF', 'conflicted')", (prd,))

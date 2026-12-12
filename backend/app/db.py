@@ -9,16 +9,22 @@ SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 
 @contextmanager
-def get_conn():
+def get_conn(immediate: bool = False):
     """Open a connection, commit if the block succeeds, roll back if it fails, always close.
 
     Usage:
         with get_conn() as conn:
             conn.execute(...)
+
+    immediate=True takes the database write lock at the START of the block (BEGIN IMMEDIATE).
+    Use it for read-check-write decisions (approvals, validation): two simultaneous requests
+    then run one after the other, so the second one sees the first one's result.
     """
-    conn = sqlite3.connect(config.app_db_path())
+    conn = sqlite3.connect(config.app_db_path(), timeout=10)
     conn.row_factory = sqlite3.Row             # rows behave like dicts: row["title"]
     conn.execute("PRAGMA foreign_keys = ON")   # SQLite has FK checks OFF by default
+    if immediate:
+        conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn
         conn.commit()

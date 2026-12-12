@@ -33,6 +33,8 @@ def build_context(case_id: int) -> list[dict]:
                                    LEFT JOIN users u ON u.id = m.author_id
                                    WHERE m.case_id = ? ORDER BY m.id DESC LIMIT ?""",
                                 (case_id, MAX_MESSAGES)).fetchall()
+        prd = conn.execute("SELECT * FROM prds WHERE case_id = ?", (case_id,)).fetchone()
+        prd_lines = _prd_summary(conn, dict(prd)) if prd else []
         agent_has_spoken = conn.execute("SELECT 1 FROM messages WHERE case_id = ? AND author_type = 'agent'",
                                         (case_id,)).fetchone() is not None
 
@@ -50,6 +52,7 @@ def build_context(case_id: int) -> list[dict]:
         lines.append("FIX ATTEMPTS:" + "".join(
             f"\n- #{a['attempt_no']} {a['status']}{'/' + a['failure_stage'] if a['failure_stage'] else ''} "
             f"pr={a['pr_status']}: {a['hypothesis'][:150]}" for a in attempts))
+    lines += prd_lines
     if steps:
         lines.append("RECENT TOOL RESULTS (oldest first):" + "".join(
             f"\n- {'[E%d] ' % s['id'] if s['is_evidence'] and s['ok'] else ''}{s['tool_name']}: "
@@ -78,3 +81,22 @@ def build_context(case_id: int) -> list[dict]:
 
     state = redact_text("\n\n".join(lines))
     return [{"role": "system", "content": system_prompt(state, case["status"])}] + conversation
+
+
+def _prd_summary(conn, prd: dict) -> list[str]:
+    """Compact PRD state: version, approval, active requirements, open conflicts, what is still missing."""
+    from app import prd as prd_rules
+    sections = prd_rules.sections_of(prd)
+    active = prd_rules.items(conn, prd["id"], prd_rules.ACTIVE)
+    conflicts = prd_rules.pending_conflicts(conn, prd["id"])
+    head = (f"PRD: version {prd['current_version']}, status {prd['status']}, approved version "
+            f"{prd['approved_version'] or 'none'}")
+    reqs = "".join(f"\n- {i['item_key']} [{i['status']}, {i['priority']}] {i['text'][:120]} "
+                   f"(by {i['source_name'] or '-'})" for i in active)
+    out = [head + ("\nREQUIREMENTS:" + reqs if reqs else "")]
+    if conflicts:
+        out.append("OPEN REQUIREMENT CONFLICTS:" + "".join(
+            f"\n- {c['item_key']}: proposed '{c['text'][:100]}' (approval #{c['approval_id']})" for c in conflicts))
+    missing = prd_rules.completeness_problems(sections, active, conflicts)
+    out.append("PRD STILL MISSING: " + ("; ".join(missing) if missing else "nothing - ready to submit"))
+    return out
