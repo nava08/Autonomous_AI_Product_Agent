@@ -1,0 +1,11 @@
+2026-12-03T09:00:04+05:30 INFO  payments payments_on date=2026-12-02 count=4
+2026-12-03T09:20:11+05:30 WARN  support supervisor note: early-morning payments of 02 Dec look missing from the daily report
+2026-12-05T10:02:13+05:30 INFO  dialer CALL_CONNECTED agent=A3 account=1001 time=10:02
+2026-12-05T18:55:40+05:30 INFO  dialer CALL_NO_ANSWER agent=A3 account=1002 time=18:55
+2026-12-05T19:05:02+05:30 INFO  dialer CALL_BLOCKED_WINDOW agent=A7 account=1004 time=19:05 policy=CP-12
+2026-12-05T19:31:45+05:30 INFO  dialer CALL_BLOCKED_WINDOW agent=A7 account=1003 time=19:31 policy=CP-12
+2026-12-05T21:10:02+05:30 INFO  dashboard total_collected date=2026-12-05 total=12900 count=7
+2026-12-05T21:12:40+05:30 WARN  support supervisor reports dashboard total for 2026-12-05 is higher than bank settlement (10200)
+2026-12-06T07:45:09+05:30 INFO  dialer CALL_BLOCKED_WINDOW agent=A9 account=1005 time=07:45 policy=CP-12
+2026-12-06T08:10:30+05:30 INFO  dialer CALL_CONNECTED agent=A9 account=1005 time=08:10
+2026-12-06T08:11:02+05:30 ERROR gateway webhook retry failed status=502 attempt=3

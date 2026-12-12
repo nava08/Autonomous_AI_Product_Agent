@@ -30,6 +30,27 @@ def app_db_path() -> Path:
     return Path(os.environ.get("APP_DB_PATH", RUNTIME_DIR / "app.db"))
 
 
+# --- Sandbox (Stage 2) --------------------------------------------------------
+SANDBOX_TEMPLATE_DIR = PROJECT_ROOT / "sandbox_template"
+SANDBOX_COMMAND_TIMEOUT = 30     # seconds for sandbox CLI / git commands
+SANDBOX_TEST_TIMEOUT = 60        # seconds for a sandbox pytest run
+
+
+def sandbox_repo_dir() -> Path:
+    """The agent's working copy of the sandbox (a git repo). Read at call time for tests."""
+    return Path(os.environ.get("SANDBOX_REPO_DIR", RUNTIME_DIR / "sandbox_repo")).resolve()
+
+
+def sandbox_db_path() -> Path:
+    """Sandbox data lives OUTSIDE the repo, so file tools can never reach or edit it."""
+    return Path(os.environ.get("SANDBOX_DB_PATH", RUNTIME_DIR / "sandbox.db")).resolve()
+
+
+def sandbox_home_dir() -> Path:
+    """An empty HOME for sandbox subprocesses (no access to the real user's config)."""
+    return sandbox_repo_dir().parent / "sandbox_home"
+
+
 def llm_configured() -> bool:
     """True only when a real LLM provider has been configured (Stage 4)."""
     return bool(os.environ.get("LLM_PROVIDER"))

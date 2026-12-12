@@ -1,0 +1,7 @@
+{
+  "window_start": "08:00",
+  "window_end": "19:00",
+  "timezone": "Asia/Kolkata",
+  "policy": "CP-12",
+  "note": "Fictional compliance policy for the sandbox demo. Intentional restriction; changes need Compliance approval."
+}

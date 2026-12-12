@@ -1,0 +1,18 @@
+{
+  "_note": "Known patches for the seeded bugs. Kept OUTSIDE the sandbox so the agent cannot read the answers. Used by tests now and by the Stage 3 pipeline tests.",
+  "s1_correct_fix": {
+    "path": "collections_app/dashboard.py",
+    "old_text": "    payments = payments_on(day)\n",
+    "new_text": "    payments = [p for p in payments_on(day) if p[\"status\"] == \"SUCCESS\"]\n"
+  },
+  "s5_naive_fix": {
+    "path": "collections_app/payments.py",
+    "old_text": "if r[\"created_at\"][:10] == day]",
+    "new_text": "if (datetime.fromisoformat(r[\"created_at\"][:19]) + timedelta(hours=5, minutes=30)).date().isoformat() == day]"
+  },
+  "s5_correct_fix": {
+    "path": "collections_app/payments.py",
+    "old_text": "if r[\"created_at\"][:10] == day]",
+    "new_text": "if datetime.fromisoformat(r[\"created_at\"]).astimezone(IST).date().isoformat() == day]"
+  }
+}

@@ -11,8 +11,27 @@ import re
 
 from app import config
 
-SECRET_KEYS = {"api_key", "apikey", "token", "api_token", "password", "secret", "authorization"}
+# Key names are normalised (lower case, '-' -> '_') before matching, so
+# "Access-Token", "access_token" and "ACCESS_TOKEN" are all caught.
+SECRET_KEYS = {
+    "api_key", "apikey", "x_api_key", "token", "api_token", "access_token", "refresh_token", "id_token",
+    "password", "passwd", "secret", "client_secret", "private_key",
+    "authorization", "proxy_authorization", "cookie", "set_cookie", "session", "session_id",
+}
+SECRET_KEY_SUFFIXES = ("_token", "_secret", "_password")   # e.g. x_user_token, db_password
 SECRET_VALUE = re.compile(r"\b(sk-[A-Za-z0-9_\-]{8,}|tok-[A-Za-z0-9_\-]+)")
+# "Bearer abc.def" / "Basic dXNlcjpwYXNz" inside free text, e.g. a logged HTTP header.
+AUTH_SCHEME_VALUE = re.compile(r"\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=\-]+", re.IGNORECASE)
+
+
+def _is_secret_key(key: str) -> bool:
+    k = key.lower().replace("-", "_")
+    return k in SECRET_KEYS or k.endswith(SECRET_KEY_SUFFIXES)
+
+
+def _redact_text(text: str) -> str:
+    text = AUTH_SCHEME_VALUE.sub(lambda m: f"{m.group(1)} [redacted]", text)
+    return SECRET_VALUE.sub("[redacted]", text)
 
 
 def sanitize(value, depth: int = 0):
@@ -26,7 +45,7 @@ def sanitize(value, depth: int = 0):
                 out["_truncated_keys"] = len(value) - config.TRACE_MAX_ITEMS
                 break
             key = str(key)
-            out[key] = "[redacted]" if key.lower() in SECRET_KEYS else sanitize(val, depth + 1)
+            out[key] = "[redacted]" if _is_secret_key(key) else sanitize(val, depth + 1)
         return out
     if isinstance(value, (list, tuple)):
         items = [sanitize(v, depth + 1) for v in value[: config.TRACE_MAX_ITEMS]]
@@ -35,7 +54,7 @@ def sanitize(value, depth: int = 0):
         return items
     if value is None or isinstance(value, (bool, int, float)):
         return value
-    text = SECRET_VALUE.sub("[redacted]", str(value))
+    text = _redact_text(str(value))
     if len(text) > config.TRACE_MAX_STRING:
         text = text[: config.TRACE_MAX_STRING] + f"...[truncated {len(text) - config.TRACE_MAX_STRING} chars]"
     return text
@@ -44,7 +63,7 @@ def sanitize(value, depth: int = 0):
 def _excerpt(text: str | None) -> str | None:
     if text is None:
         return None
-    text = SECRET_VALUE.sub("[redacted]", text)
+    text = _redact_text(text)
     limit = config.TRACE_EXCERPT_CHARS
     return text if len(text) <= limit else text[:limit] + "..."
 

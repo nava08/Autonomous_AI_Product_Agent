@@ -16,6 +16,18 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
+@pytest.fixture
+def sandbox(tmp_path, monkeypatch):
+    """A fresh sandbox (git repo + sandbox.db) in a temp folder; never touches runtime/."""
+    monkeypatch.setenv("SANDBOX_REPO_DIR", str(tmp_path / "sbx" / "sandbox_repo"))
+    monkeypatch.setenv("SANDBOX_DB_PATH", str(tmp_path / "sbx" / "sandbox.db"))
+    from app import config
+    from app.sandbox_ops import reset_sandbox
+
+    reset_sandbox()
+    return config.sandbox_repo_dir()
+
+
 def auth(username: str) -> dict:
     """Request headers for a seeded demo user."""
     return {"X-User-Token": f"tok-{username}"}

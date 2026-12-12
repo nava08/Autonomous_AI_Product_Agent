@@ -72,6 +72,42 @@ def test_sanitize_redacts_secrets_and_bounds_size():
     json.dumps(clean)  # always JSON-serialisable
 
 
+@pytest.mark.parametrize("key", [
+    "access_token", "Refresh-Token", "client_secret", "private_key", "Authorization",
+    "proxy-authorization", "Cookie", "set-cookie", "X-User-Token", "db_password", "id_token",
+])
+def test_secret_key_variants_are_redacted(key):
+    assert sanitize({key: "very-sensitive-value"}) == {key: "[redacted]"}
+
+
+def test_ordinary_keys_are_kept():
+    """Narrow matching: token *counts* and similar fields are not secrets."""
+    clean = sanitize({"input_tokens": 120, "token_count": 5, "keyword": "dialer", "primary_key": "id"})
+    assert clean == {"input_tokens": 120, "token_count": 5, "keyword": "dialer", "primary_key": "id"}
+
+
+@pytest.mark.parametrize("text, leaked", [
+    ("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig", "eyJhbGci"),
+    ("header was 'bearer abc123DEF456'", "abc123DEF456"),
+    ("Proxy-Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpw"),
+    ("Token q1w2e3r4t5y6", "q1w2e3r4t5y6"),
+])
+def test_bearer_style_credentials_in_text_are_redacted(text, leaked):
+    clean = sanitize({"log_line": text})["log_line"]
+    assert leaked not in clean
+    assert "[redacted]" in clean
+
+
+def test_bearer_redaction_also_applies_to_excerpts(client):
+    case_id = make_case()
+    with get_conn() as conn:
+        from app.trace import record_step
+        step = record_step(conn, case_id=case_id, turn_id="t", step_no=1, kind="tool", tool_name="read_logs",
+                           excerpt="request had Authorization: Bearer SECRETVALUE123", error="Bearer SECRETVALUE123")
+        row = conn.execute("SELECT result_excerpt, error FROM agent_steps WHERE id = ?", (step,)).fetchone()
+    assert "SECRETVALUE123" not in row["result_excerpt"] and "SECRETVALUE123" not in row["error"]
+
+
 def test_trace_is_append_only(client):
     step = make_step(make_case())
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):

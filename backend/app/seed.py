@@ -101,8 +101,12 @@ if __name__ == "__main__":
     parser.add_argument("--reset", action="store_true", help="delete and re-create app.db")
     args = parser.parse_args()
     if args.reset:
+        from app.sandbox_ops import reset_sandbox
+
         reset_database()
         print(f"Database reset and seeded: {config.app_db_path()}")
+        reset_sandbox()
+        print(f"Sandbox reset: {config.sandbox_repo_dir()} (data: {config.sandbox_db_path()})")
     else:
         ensure_seeded()
         print(f"Database ready: {config.app_db_path()}")
