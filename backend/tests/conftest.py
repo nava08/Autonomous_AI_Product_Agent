@@ -2,6 +2,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+LLM_ENV_VARS = ("LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL", "LLM_TOOL_CHOICE_REQUIRED",
+                "LLM_TIMEOUT_SECONDS", "LLM_MAX_OUTPUT_TOKENS", "LLM_APP_TITLE", "LLM_APP_URL")
+
+
+@pytest.fixture(autouse=True)
+def no_real_llm_config(monkeypatch):
+    """Every test starts with NO LLM configuration, even if the developer's .env holds a real key.
+    Tests can never call OpenRouter or see the key by accident."""
+    for name in LLM_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     """A test client backed by a fresh, freshly seeded database in a temp folder.

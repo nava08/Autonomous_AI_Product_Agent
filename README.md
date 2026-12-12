@@ -20,13 +20,30 @@ Design docs are in [`docs/`](docs/). The build follows `docs/implementation_plan
 | LLM loop, PRDs, approval endpoints, frontend | Planned (Stages 4–6) |
 | Demo login | Simulated: fixed demo tokens `tok-<username>`, exposed by `/api/demo/users` only when `DEMO_MODE=true` |
 
+## LLM configuration (OpenRouter)
+Settings live in **`.env` in the project root** (`credresolve-agent/.env`). Git ignores it (`.env`, `.env.*`); only the template `.env.example` is committed.
+
+| Variable | Value |
+|---|---|
+| `LLM_PROVIDER` | `openrouter` |
+| `LLM_BASE_URL` | `https://openrouter.ai/api/v1` (default for openrouter) |
+| `LLM_API_KEY` | **your OpenRouter key: paste it here, in `.env` only** |
+| `LLM_MODEL` | a tool-calling model id from https://openrouter.ai/models?supported_parameters=tools |
+| `LLM_TOOL_CHOICE_REQUIRED` | `true` (set `false` if the chosen model rejects `tool_choice: "required"`) |
+| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS` | `60`, `1500` |
+| `LLM_APP_TITLE`, `LLM_APP_URL` | optional OpenRouter attribution headers |
+
+Check it without revealing the key: `cd backend && python -m app.config` (shows `"api_key": "set"` or `"missing"`).
+Real environment variables override `.env`. Tests always clear all `LLM_*` variables, so they never use your key.
+**Status:** configuration only. The OpenRouter adapter that sends requests is part of Stage 4.
+
 ## Run locally
 Requirements: Python 3.11+, Node 18+.
 
 ```bash
 # backend
 cd backend
-pip install -r requirements.txt
+pip install -r requirements.txt     # includes python-dotenv
 python -m app.seed --reset          # create runtime/app.db + runtime/sandbox_repo (git) + runtime/sandbox.db
 uvicorn app.main:app --reload       # http://localhost:8000/docs
 

@@ -1,10 +1,28 @@
-"""All settings in one place. Values are read from environment variables when present."""
+"""All settings in one place. Values are read from environment variables when present.
+
+Local secrets (the LLM API key) live in <project root>/.env, which git ignores.
+Real environment variables always take precedence over values in .env.
+"""
+import json
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 # credresolve-agent/ (two levels above this file: app/ -> backend/ -> project root)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_DIR = PROJECT_ROOT / "runtime"
+ENV_FILE = PROJECT_ROOT / ".env"
+
+
+def load_env_file(path: Path = ENV_FILE) -> bool:
+    """Load KEY=value lines from .env into the process environment, without overriding
+    variables that are already set. Returns False if the file does not exist."""
+    return load_dotenv(path, override=False)
+
+
+load_env_file()
 
 # Demo mode exposes the seeded users' tokens so the UI can switch users.
 # It must be turned off for anything other than a local demo.
@@ -51,6 +69,87 @@ def sandbox_home_dir() -> Path:
     return sandbox_repo_dir().parent / "sandbox_home"
 
 
+# --- LLM provider (configuration only; the adapter is built in Stage 4) -----------
+# Known providers and their default base URL. All speak the OpenAI-compatible chat API.
+PROVIDER_DEFAULT_BASE_URLS = {
+    "openrouter": "https://openrouter.ai/api/v1",
+    "openai_compat": "",            # any other OpenAI-compatible server: LLM_BASE_URL required
+}
+
+
+@dataclass(frozen=True)
+class LLMSettings:
+    provider: str
+    model: str
+    base_url: str
+    api_key: str = field(repr=False)          # never shown by repr(), print() or tracebacks of this object
+    tool_choice_required: bool = True
+    timeout_seconds: float = 60.0
+    max_output_tokens: int = 1500
+    app_title: str = ""
+    app_url: str = ""
+
+    def problems(self) -> list[str]:
+        found = []
+        if not self.provider:
+            found.append("LLM_PROVIDER is not set")
+        elif self.provider not in PROVIDER_DEFAULT_BASE_URLS:
+            found.append(f"unknown LLM_PROVIDER '{self.provider}' (use: {', '.join(PROVIDER_DEFAULT_BASE_URLS)})")
+        if not self.api_key:
+            found.append("LLM_API_KEY is empty")
+        if not self.model:
+            found.append("LLM_MODEL is empty")
+        if not self.base_url.startswith("https://"):
+            found.append("LLM_BASE_URL must start with https://")
+        return found
+
+    def is_configured(self) -> bool:
+        return not self.problems()
+
+    def describe(self) -> dict:
+        """Safe summary for logs and terminals: the key is reported only as set/missing."""
+        return {
+            "provider": self.provider or None, "model": self.model or None, "base_url": self.base_url or None,
+            "api_key": "set" if self.api_key else "missing",
+            "tool_choice_required": self.tool_choice_required, "timeout_seconds": self.timeout_seconds,
+            "max_output_tokens": self.max_output_tokens, "configured": self.is_configured(),
+            "problems": self.problems(),
+        }
+
+
+def _env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def _env_number(name: str, default, cast):
+    try:
+        return cast(_env(name)) if _env(name) else default
+    except ValueError:
+        return default
+
+
+def llm_settings() -> LLMSettings:
+    """Read the LLM configuration at call time (so tests can change it)."""
+    provider = _env("LLM_PROVIDER").lower()
+    return LLMSettings(
+        provider=provider,
+        model=_env("LLM_MODEL"),
+        base_url=(_env("LLM_BASE_URL") or PROVIDER_DEFAULT_BASE_URLS.get(provider, "")).rstrip("/"),
+        api_key=_env("LLM_API_KEY"),
+        tool_choice_required=_env("LLM_TOOL_CHOICE_REQUIRED").lower() != "false",
+        timeout_seconds=_env_number("LLM_TIMEOUT_SECONDS", 60.0, float),
+        max_output_tokens=_env_number("LLM_MAX_OUTPUT_TOKENS", 1500, int),
+        app_title=_env("LLM_APP_TITLE"),
+        app_url=_env("LLM_APP_URL"),
+    )
+
+
 def llm_configured() -> bool:
-    """True only when a real LLM provider has been configured (Stage 4)."""
-    return bool(os.environ.get("LLM_PROVIDER"))
+    """True only when provider, base URL, model and API key are all present and valid."""
+    return llm_settings().is_configured()
+
+
+if __name__ == "__main__":
+    # `python -m app.config` (from backend/): check the configuration without revealing the key.
+    print(json.dumps({"env_file": str(ENV_FILE), "env_file_exists": ENV_FILE.exists(),
+                      "llm": llm_settings().describe()}, indent=2))
