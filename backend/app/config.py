@@ -36,6 +36,16 @@ MAX_RECLASSIFICATIONS = 2
 MAX_VALIDATION_REJECTIONS = 2
 MAX_TOKENS_PER_CASE = 200_000
 
+# Per-turn budgets for the agent loop (Stage 4). Every turn is bounded by ALL of these.
+MAX_TOOL_CALLS_PER_RESPONSE = 3      # extra tool calls in one model reply are refused
+MAX_TOOL_CALLS_PER_TURN = 12
+MAX_TOKENS_PER_TURN = 60_000         # input + output tokens across all model calls in the turn
+MAX_COST_PER_TURN_USD = 0.05
+MAX_FORMAT_CORRECTIONS = 1           # replies without a tool call get one correction, then the turn stops
+TOOL_RESULT_CHARS = 3000             # tool output shown to the model is cut to this length
+LLM_MAX_RETRIES = 2                  # retries for rate limits / server errors / timeouts
+LLM_RETRY_BACKOFF_SECONDS = (1.0, 3.0)
+
 # Bounds for what the trace stores (app/trace.py).
 TRACE_MAX_STRING = 2000      # characters kept from any single string value
 TRACE_MAX_ITEMS = 50         # items kept from any list / keys kept from any dict
@@ -69,7 +79,7 @@ def sandbox_home_dir() -> Path:
     return sandbox_repo_dir().parent / "sandbox_home"
 
 
-# --- LLM provider (configuration only; the adapter is built in Stage 4) -----------
+# --- LLM provider (adapter: app/llm/openai_compat.py) -------------------------------
 # Known providers and their default base URL. All speak the OpenAI-compatible chat API.
 PROVIDER_DEFAULT_BASE_URLS = {
     "openrouter": "https://openrouter.ai/api/v1",
@@ -88,6 +98,8 @@ class LLMSettings:
     max_output_tokens: int = 1500
     app_title: str = ""
     app_url: str = ""
+    input_cost_per_m: float = 0.10            # USD per million tokens, used when the provider reports no cost
+    output_cost_per_m: float = 0.50
 
     def problems(self) -> list[str]:
         found = []
@@ -141,6 +153,8 @@ def llm_settings() -> LLMSettings:
         max_output_tokens=_env_number("LLM_MAX_OUTPUT_TOKENS", 1500, int),
         app_title=_env("LLM_APP_TITLE"),
         app_url=_env("LLM_APP_URL"),
+        input_cost_per_m=_env_number("LLM_INPUT_COST_PER_M", 0.10, float),
+        output_cost_per_m=_env_number("LLM_OUTPUT_COST_PER_M", 0.50, float),
     )
 
 
