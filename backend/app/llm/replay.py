@@ -20,6 +20,12 @@ def call(name: str, arguments: dict | None = None, *, parse_error: str | None = 
                     arguments=None if parse_error else (arguments or {}), parse_error=parse_error)
 
 
+def evidence_refs(messages: list[dict]) -> list[str]:
+    """All evidence tags ([E12]) the tools have returned so far in this turn, oldest first."""
+    import re
+    return [ref for m in messages if m["role"] == "tool" for ref in re.findall(r"\[(E\d+)\]", m["content"])]
+
+
 def reply(*calls: ToolCall, text: str | None = None, tokens: tuple[int, int] = (500, 50),
           cost: float | None = None) -> LLMResponse:
     """Build one model response containing the given tool calls."""
@@ -41,6 +47,8 @@ class ReplayProvider(LLMProvider):
         if not self.script:
             raise LLMError("malformed", "replay script exhausted")
         item = self.script.pop(0)
+        if callable(item):                 # a step that depends on earlier tool results (e.g. cites E# ids)
+            item = item(messages)
         if isinstance(item, Exception):
             raise item
         return item

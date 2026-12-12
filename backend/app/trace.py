@@ -29,6 +29,11 @@ def _is_secret_key(key: str) -> bool:
     return k in SECRET_KEYS or k.endswith(SECRET_KEY_SUFFIXES)
 
 
+def redact_text(text: str) -> str:
+    """Public: hide secrets in free text (used for anything shown to the model or stored)."""
+    return _redact_text(text)
+
+
 def _redact_text(text: str) -> str:
     text = AUTH_SCHEME_VALUE.sub(lambda m: f"{m.group(1)} [redacted]", text)
     return SECRET_VALUE.sub("[redacted]", text)
