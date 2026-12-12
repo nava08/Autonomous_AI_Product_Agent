@@ -61,7 +61,7 @@ export default function App() {
       )}
       <main className="page">
         {view.page === "cases" && <Cases {...ctx} />}
-        {view.page === "case" && <CaseDetail {...ctx} caseId={view.caseId} initialTab={view.tab} />}
+        {view.page === "case" && <CaseDetail {...ctx} key={view.caseId} caseId={view.caseId} initialTab={view.tab} initialAgent={view.agent} />}
         {view.page === "inbox" && <Inbox {...ctx} />}
         {view.page === "tickets" && <Tickets {...ctx} />}
         {view.page === "admin" && <Admin {...ctx} />}

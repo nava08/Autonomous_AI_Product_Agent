@@ -17,7 +17,7 @@ export default function Cases({ user, users, token, go }) {
     try {
       const res = await api("/api/cases", { method: "POST", token, body: { message: text } });
       setText("");
-      go({ page: "case", caseId: res.case.id });
+      go({ page: "case", caseId: res.case.id, agent: res.agent });   // show the agent's outcome on the case page
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
 

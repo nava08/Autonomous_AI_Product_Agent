@@ -4,12 +4,12 @@ import Prd from "./Prd.jsx";
 import Trace from "./Trace.jsx";
 import Tickets from "./Tickets.jsx";
 
-export default function CaseDetail({ user, users, token, go, caseId, initialTab }) {
+export default function CaseDetail({ user, users, token, go, caseId, initialTab, initialAgent }) {
   const [data, setData] = useState(null);
   const [tab, setTab] = useState(initialTab || "conversation");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useState(initialAgent ? agentNotice(initialAgent) : null);
   const [error, setError] = useState(null);
 
   const load = () => api(`/api/cases/${caseId}`, { token }).then(setData).catch((e) => setError(e.message));
