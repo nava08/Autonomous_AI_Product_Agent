@@ -17,11 +17,11 @@ from app.audit import log_action
 from app.db import get_conn
 from app.permissions import AGENT_ACTOR, AgentNotAuthorized, authorize_agent
 from app.safety import SandboxError
-from app.tools import fix_tools, investigate_tools
+from app.tools import case_tools, fix_tools, investigate_tools
 from app.tools.base import Tool, ToolError
 from app.trace import record_step
 
-TOOLS: dict[str, Tool] = {t.name: t for t in investigate_tools.TOOLS + fix_tools.TOOLS}
+TOOLS: dict[str, Tool] = {t.name: t for t in case_tools.TOOLS + investigate_tools.TOOLS + fix_tools.TOOLS}
 
 
 def tools_for_status(status: str) -> list[Tool]:

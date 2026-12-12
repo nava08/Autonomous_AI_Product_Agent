@@ -116,10 +116,12 @@ def _precheck(case_id, hypothesis, edits, evidence_refs) -> Plan:
         if case["status"] != "investigating":
             raise FixRejected(f"fixes are only allowed while investigating (case is '{case['status']}')")
         latest = conn.execute(
-            "SELECT category, confidence FROM classifications WHERE case_id = ? ORDER BY id DESC LIMIT 1",
-            (case_id,)).fetchone()
+            "SELECT category, confidence FROM classifications WHERE case_id = ? AND status = 'accepted' "
+            "ORDER BY id DESC LIMIT 1", (case_id,)).fetchone()
         if latest is None or latest["category"] != "bug":
             raise FixRejected("the case must be classified as a bug (with evidence) before a fix")
+        if conn.execute("SELECT 1 FROM classifications WHERE case_id = ? AND status = 'proposed'", (case_id,)).fetchone():
+            raise FixRejected("a reclassification is awaiting PM approval; no fixes until it is decided")
         try:
             evidence_ids = validate_evidence_refs(conn, case_id, evidence_refs)
         except InvalidEvidence as exc:

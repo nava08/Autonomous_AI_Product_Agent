@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS cases (
     category     TEXT CHECK (category IN ('bug', 'feature', 'enhancement', 'config', 'duplicate')),
     confidence   REAL,
     duplicate_of INTEGER REFERENCES cases(id),
+    -- Agent processing state, so user input is never lost when the LLM is unavailable:
+    -- pending = a message awaits the agent; running = a turn is in progress; failed = last turn failed (retry allowed)
+    agent_status TEXT NOT NULL DEFAULT 'idle' CHECK (agent_status IN ('idle', 'pending', 'running', 'failed')),
+    agent_error  TEXT,
     created_at   TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -130,6 +134,8 @@ CREATE TABLE IF NOT EXISTS classifications (
     rationale     TEXT NOT NULL,
     confidence    REAL NOT NULL CHECK (confidence BETWEEN 0 AND 1),
     evidence_refs TEXT NOT NULL DEFAULT '[]',
+    -- 'proposed' = waiting for PM approval (e.g. bug -> intended behaviour); the accepted one stays in force
+    status        TEXT NOT NULL DEFAULT 'accepted' CHECK (status IN ('accepted', 'proposed', 'rejected')),
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
