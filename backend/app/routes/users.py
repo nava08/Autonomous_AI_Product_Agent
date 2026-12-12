@@ -19,5 +19,5 @@ def demo_users():
     if not config.DEMO_MODE:
         raise HTTPException(status_code=404, detail="Not available")
     with get_conn() as conn:
-        rows = conn.execute("SELECT username, name, role, api_token FROM users ORDER BY id").fetchall()
+        rows = conn.execute("SELECT id, username, name, role, api_token FROM users ORDER BY id").fetchall()
     return to_dicts(rows)
