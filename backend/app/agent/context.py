@@ -33,6 +33,10 @@ def build_context(case_id: int) -> list[dict]:
                                    LEFT JOIN users u ON u.id = m.author_id
                                    WHERE m.case_id = ? ORDER BY m.id DESC LIMIT ?""",
                                 (case_id, MAX_MESSAGES)).fetchall()
+        decided = conn.execute("""SELECT a.approval_type, a.status, a.comment, u.name FROM approvals a
+                                  LEFT JOIN users u ON u.id = a.decided_by
+                                  WHERE a.case_id = ? AND a.status IN ('approved', 'rejected')
+                                  ORDER BY a.decided_at DESC LIMIT 3""", (case_id,)).fetchall()
         prd = conn.execute("SELECT * FROM prds WHERE case_id = ?", (case_id,)).fetchone()
         prd_lines = _prd_summary(conn, dict(prd)) if prd else []
         agent_has_spoken = conn.execute("SELECT 1 FROM messages WHERE case_id = ? AND author_type = 'agent'",
@@ -52,6 +56,10 @@ def build_context(case_id: int) -> list[dict]:
         lines.append("FIX ATTEMPTS:" + "".join(
             f"\n- #{a['attempt_no']} {a['status']}{'/' + a['failure_stage'] if a['failure_stage'] else ''} "
             f"pr={a['pr_status']}: {a['hypothesis'][:150]}" for a in attempts))
+    if decided:
+        lines.append("RECENT HUMAN DECISIONS (newest first):" + "".join(
+            f"\n- {d['approval_type']} {d['status']} by {d['name']}" + (f": {d['comment'][:200]}" if d['comment'] else "")
+            for d in decided))
     lines += prd_lines
     if steps:
         lines.append("RECENT TOOL RESULTS (oldest first):" + "".join(

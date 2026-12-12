@@ -15,7 +15,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "investigating":         {"defining_requirements", "awaiting_approval", "awaiting_validation", "escalated", "closed"},
     "defining_requirements": {"investigating", "awaiting_approval", "escalated", "closed"},
     "awaiting_approval":     {"investigating", "defining_requirements", "in_delivery", "awaiting_validation", "escalated"},
-    "in_delivery":           {"awaiting_validation", "escalated"},
+    "in_delivery":           {"awaiting_validation", "defining_requirements", "escalated"},   # PRD re-approval rejected
     "awaiting_validation":   {"closed", "investigating", "defining_requirements", "escalated"},
     "escalated":             {"investigating", "in_delivery", "closed"},
     "closed":                {"investigating", "defining_requirements"},   # reopen

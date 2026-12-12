@@ -165,6 +165,51 @@ def submit_prd_for_approval(args: SubmitPrdArgs, ctx):
     return {"version": version, "approval_id": approval_id}, f"PRD v{version} submitted; PM approval #{approval_id}"
 
 
+class RaiseConflictArgs(ToolArgs):
+    item_ref: str = Field(pattern=r"^[Rr]\d{1,3}$", description="The existing requirement being contradicted.")
+    new_text: str = Field(min_length=5, max_length=500, description="The replacement the stakeholder wants.")
+    rationale: str = Field(min_length=10, max_length=500, description="Why this stakeholder wants the change.")
+    original_rationale: str | None = Field(default=None, max_length=500,
+                                           description="Why the original was wanted, if known and not yet recorded.")
+
+
+def raise_requirement_conflict(args: RaiseConflictArgs, ctx):
+    """Never overwrites: the replacement is stored as a separate 'conflicted' row linked to the original,
+    and a PM (not the author of the change) decides."""
+    with get_conn() as conn:
+        prd = prd_rules.get_prd(conn, ctx.case_id)
+        if prd is None:
+            raise ToolError("there is no PRD for this case")
+        original = prd_rules.active_item(conn, prd["id"], args.item_ref)
+        if original is None:
+            raise ToolError(f"{args.item_ref.upper()} is not an active requirement")
+        if any(c["item_key"] == original["item_key"] for c in prd_rules.pending_conflicts(conn, prd["id"])):
+            raise ToolError(f"{original['item_key']} already has a conflict awaiting a PM decision")
+        if args.new_text.strip().lower() == original["text"].strip().lower():
+            raise ToolError("the proposed text is the same as the current requirement")
+        if args.original_rationale and not original["rationale"]:
+            conn.execute("UPDATE requirement_items SET rationale = ? WHERE id = ?", (args.original_rationale, original["id"]))
+        proposed_id = conn.execute(
+            """INSERT INTO requirement_items (prd_id, item_key, text, priority, rationale, status, conflicts_with_id,
+                                              source_user_id) VALUES (?, ?, ?, ?, ?, 'conflicted', ?, ?)""",
+            (prd["id"], original["item_key"], args.new_text, original["priority"], args.rationale, original["id"],
+             ctx.initiator["id"])).lastrowid
+        approval_id = conn.execute("INSERT INTO approvals (case_id, approval_type, target_id, approver_role) "
+                                   "VALUES (?, 'conflict', ?, 'pm')", (ctx.case_id, proposed_id)).lastrowid
+        body = (f"Requirement conflict on {original['item_key']} (case {ctx.case_id}): '{original['text'][:80]}' vs "
+                f"'{args.new_text[:80]}'. PM decision #{approval_id} needed.")
+        notify_role(conn, "pm", ctx.case_id, body)
+        for uid in {original["source_user_id"], ctx.initiator["id"]} - {None}:
+            if conn.execute("SELECT role FROM users WHERE id = ?", (uid,)).fetchone()["role"] != "pm":
+                conn.execute("INSERT INTO notifications (case_id, to_user_id, body) VALUES (?, ?, ?)",
+                             (ctx.case_id, uid, body))
+        log_action(conn, AGENT_ACTOR, "requirement_conflict_raised",
+                   {"item_key": original["item_key"], "original_id": original["id"], "proposed_id": proposed_id,
+                    "approval_id": approval_id, "requested_by": ctx.initiator["id"]}, ctx.case_id)
+    return ({"item_key": original["item_key"], "approval_id": approval_id, "original_unchanged": True},
+            f"conflict on {original['item_key']} raised; PM decision #{approval_id} pending")
+
+
 DEFINING = frozenset({"defining_requirements"})
 TOOLS = [
     Tool("update_prd", "Create or update the PRD incrementally. Only the sections you send are replaced. Add "
@@ -174,4 +219,9 @@ TOOLS = [
     Tool("submit_prd_for_approval", "Submit the current PRD version for PM approval. Fails with a list of what is "
          "missing (sections, alternatives, acceptance criteria, metrics, edge cases, honest targets, open conflicts).",
          SubmitPrdArgs, submit_prd_for_approval, "approval.request", DEFINING, "write"),
+    Tool("raise_requirement_conflict", "A stakeholder wants to change or contradict an existing requirement. The "
+         "original is kept; the replacement and both rationales go to a PM for a decision. Use this instead of "
+         "editing agreed requirements.",
+         RaiseConflictArgs, raise_requirement_conflict, "prd.draft",
+         frozenset({"defining_requirements", "awaiting_approval", "in_delivery"}), "write"),
 ]

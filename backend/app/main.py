@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import config
-from app.routes import audit, cases, users
+from app.routes import approvals, audit, cases, users
 from app.seed import ensure_seeded
 
 
@@ -18,6 +18,7 @@ app = FastAPI(title="CredResolve AI Agent", lifespan=lifespan)
 app.include_router(users.router)
 app.include_router(cases.router)
 app.include_router(audit.router)
+app.include_router(approvals.router)
 
 
 @app.get("/api/health")
