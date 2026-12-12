@@ -13,9 +13,11 @@ Design docs are in [`docs/`](docs/). The build follows `docs/implementation_plan
 | Sandbox Collections app (fictional) with 2 reproducible seeded bugs + its own test suite | Implemented (Stage 2) |
 | Safety layer: path guard, layered read-only SQL guard, allow-listed subprocess runner | Implemented (Stage 2) |
 | Tool registry + executor with 5 read-only investigation tools (traced as evidence) | Implemented (Stage 2); not yet called by an LLM (Stage 4) |
+| `attempt_fix`: guarded branch → edit → full tests → PR + engineer approval, or verified rollback; partial-failure handling; auto-escalation after 2 failures | Implemented (Stage 3) |
+| Human PR review (`pr_review.review_pr`): engineer/admin approve → merge, or reject | Implemented as a service function (Stage 3); HTTP endpoint in Stage 5 |
 | Create/list/read cases, post messages | Implemented (messages are **stored only**) |
 | AI agent | **Not connected yet** (Stage 4). The API returns `agent_status: "not_connected"`; no fake replies |
-| Fix pipeline, PRDs, tickets, approvals, LLM loop | Planned (Stages 3–5) |
+| LLM loop, PRDs, approval endpoints, frontend | Planned (Stages 4–6) |
 | Demo login | Simulated: fixed demo tokens `tok-<username>`, exposed by `/api/demo/users` only when `DEMO_MODE=true` |
 
 ## Run locally
@@ -48,7 +50,7 @@ cd backend && python -m pytest -q
 | admin | admin | `tok-admin` |
 
 ## Known limitations (current)
-- **No OS-level isolation for the sandbox.** Sandbox code and its tests run as the backend's OS user, in the backend's Python interpreter. Protection comes from the allow-listed runner (argument lists, no shell, fixed working folder, minimal environment, timeouts), not from a container. Code the agent writes in Stage 3 runs inside `pytest` with those limits. Use a container or a separate user before handling real code.
+- **No OS-level isolation for the sandbox — not safe for malicious code.** Sandbox code and its tests run as the backend's OS user, in the backend's Python interpreter. Protection comes from the allow-listed runner (argument lists, no shell, fixed working folder, minimal environment, timeouts), not from a container. Code the agent writes in Stage 3 runs inside `pytest` with those limits. Use a container or a separate user before handling real code.
 - **No network isolation.** Subprocesses aren't blocked from the network; nothing in the allowed commands uses it.
 - **Path check vs file swap race.** A path is resolved and then opened; a symlink swapped in between could escape. Low risk, because only our own code writes to the sandbox.
 - **SQL guard is conservative.** A `;` inside a string literal is rejected. The step budget bounds CPU work, not wall-clock time.
@@ -56,3 +58,5 @@ cd backend && python -m pytest -q
 - **Trace bounds.** `result_json` keeps at most 50 rows or items and 2,000 characters per string; the LLM may see more than the trace keeps.
 - **Single shared sandbox.** One working copy; concurrent fixes are serialised in Stage 3.
 - **Secret redaction is pattern-based** (key names + `Bearer`/`Basic`/`Token`/`sk-`/`tok-` values); unusual secret formats may slip through.
+- **Fix pipeline:** one sandbox and a process-wide lock, so only one fix or merge runs at a time (single backend process assumed). Code the agent writes runs during the test step; the runner limits it but can't stop it from, e.g., touching files the OS user can write. Merging two PRs that touch the same lines would fail; it's aborted cleanly and the approval stays pending.
+- **An interrupted attempt** (crash) still counts toward the 2-attempt limit.

@@ -21,10 +21,11 @@ class Tool:
     name: str
     description: str
     args_model: type[ToolArgs]
-    handler: Callable[[ToolArgs], tuple[dict, str]]   # returns (structured result, short summary)
+    handler: Callable[..., tuple[dict, str]]           # handler(args, ctx) -> (structured result, short summary)
     permission: str                                   # checked with authorize_agent()
     allowed_statuses: frozenset[str]                  # case phases where the tool may be used
-    kind: str                                         # 'read' (evidence) | 'write' | 'end_turn'
+    kind: str                                         # 'read' | 'write' | 'end_turn'
+    evidence: bool = False                            # successful results can be cited as E<id>
 
     def schema(self) -> dict:
         """The description sent to the LLM (generated from the same Pydantic model that validates)."""

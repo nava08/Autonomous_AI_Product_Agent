@@ -89,6 +89,15 @@ Format: **Why needed · Why not simpler · How · Interview point**
 | TD-19 | **Schema 21 → 16 tables** | Keeping 1:1 or derivable tables (`pull_requests`, `conflicts`, `llm_calls`, …) |
 | TD-20 | **Rule-based follow-ups**, per-case lock, replay provider, fixed-budget context | LLM-driven follow-ups (cost, non-deterministic). Background scheduler |
 
+## Stage 3 decisions
+| ID | Decision | Rejected alternative and why |
+|---|---|---|
+| TD-21 | **Fix transaction strategy:** checks → committed `in_progress` intent → git work → one DB transaction on success, or verified rollback + record on failure; recovery closes leftover `in_progress` rows | One DB transaction around git work (git isn't transactional; a long-held write lock). Recording only at the end (a crash would leave no trace) |
+| TD-22 | **Precheck rejections create no attempt row** | Counting them (a typo in `old_text` would use up the 2-attempt limit) |
+| TD-23 | **Only `collections_app/*.py` editable;** tests and config protected | Allowing test edits (the fix could weaken its own judge). Allowing config edits (S3 policy changes need humans) |
+| TD-24 | **Exact search-and-replace, all edits computed in memory before writing** | Applying unified diffs (fragile, harder to validate) |
+| TD-25 | **Human merge in `pr_review.py`, not a tool;** reviewer loaded from `users` + role match | An agent-callable approve or merge tool |
+
 ## Recommended stack
 | Layer | Choice |
 |---|---|

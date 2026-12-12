@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS fix_attempts (
     branch         TEXT NOT NULL,
     status         TEXT NOT NULL DEFAULT 'in_progress'
                        CHECK (status IN ('in_progress', 'passed', 'failed', 'error')),
-    failure_stage  TEXT CHECK (failure_stage IN ('precheck', 'branch', 'edit', 'test', 'commit', 'rollback')),
+    failure_stage  TEXT CHECK (failure_stage IN ('branch', 'edit', 'test', 'commit', 'rollback', 'record', 'interrupted')),
     rolled_back    INTEGER NOT NULL DEFAULT 0 CHECK (rolled_back IN (0, 1)),
     test_output    TEXT,
     diff_text      TEXT,

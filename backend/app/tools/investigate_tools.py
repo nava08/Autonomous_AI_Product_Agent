@@ -18,7 +18,7 @@ class QueryArgs(ToolArgs):
     sql: str = Field(min_length=1, max_length=2000, description="One read-only SELECT (or WITH ... SELECT) query.")
 
 
-def query_sandbox_db(args: QueryArgs):
+def query_sandbox_db(args: QueryArgs, ctx=None):
     result = run_readonly_query(args.sql)
     return result, f"{result['row_count']} row(s), columns {result['columns']}" + (" (truncated)" if result["truncated"] else "")
 
@@ -30,7 +30,7 @@ class ReadFileArgs(ToolArgs):
     max_lines: int = Field(default=200, ge=1, le=400)
 
 
-def read_file(args: ReadFileArgs):
+def read_file(args: ReadFileArgs, ctx=None):
     data = read_text_file(args.path)
     lines = data["content"].splitlines()
     chosen = lines[args.start_line - 1: args.start_line - 1 + args.max_lines]
@@ -48,7 +48,7 @@ class SearchCodeArgs(ToolArgs):
 MAX_MATCHES = 50
 
 
-def search_code(args: SearchCodeArgs):
+def search_code(args: SearchCodeArgs, ctx=None):
     needle = args.term.lower()
     matches = []
     for rel in iter_text_files("."):
@@ -70,7 +70,7 @@ class ReadLogsArgs(ToolArgs):
     max_lines: int = Field(default=50, ge=1, le=200)
 
 
-def read_logs(args: ReadLogsArgs):
+def read_logs(args: ReadLogsArgs, ctx=None):
     needle = args.pattern.lower()
     hits = []
     for rel in iter_text_files("logs"):
@@ -97,7 +97,7 @@ class SandboxApiArgs(ToolArgs):
         return self
 
 
-def call_sandbox_api(args: SandboxApiArgs):
+def call_sandbox_api(args: SandboxApiArgs, ctx=None):
     cli_args = [args.command] + (["--date", args.date] if args.date else ["--time", args.time])
     run = run_safe("sandbox_cli", cli_args, timeout=config.SANDBOX_COMMAND_TIMEOUT)
     if run.timed_out:
@@ -113,13 +113,13 @@ def call_sandbox_api(args: SandboxApiArgs):
 
 TOOLS = [
     Tool("query_sandbox_db", "Run one read-only SQL query on the sandbox Collections database "
-         "(tables: accounts, payments, call_logs).", QueryArgs, query_sandbox_db, "sandbox.read", INVESTIGATING, "read"),
+         "(tables: accounts, payments, call_logs).", QueryArgs, query_sandbox_db, "sandbox.read", INVESTIGATING, "read", evidence=True),
     Tool("read_file", "Read a text file (code, config, docs) from the sandbox repository.",
-         ReadFileArgs, read_file, "sandbox.read", INVESTIGATING, "read"),
+         ReadFileArgs, read_file, "sandbox.read", INVESTIGATING, "read", evidence=True),
     Tool("search_code", "Find a plain-text term in the sandbox code, config and tests.",
-         SearchCodeArgs, search_code, "sandbox.read", INVESTIGATING, "read"),
+         SearchCodeArgs, search_code, "sandbox.read", INVESTIGATING, "read", evidence=True),
     Tool("read_logs", "Find log lines containing a plain-text pattern in the sandbox logs.",
-         ReadLogsArgs, read_logs, "sandbox.read", INVESTIGATING, "read"),
+         ReadLogsArgs, read_logs, "sandbox.read", INVESTIGATING, "read", evidence=True),
     Tool("call_sandbox_api", "Call the sandbox application's API (dashboard, payments-on, can-call) and get its JSON response.",
-         SandboxApiArgs, call_sandbox_api, "sandbox.read", INVESTIGATING, "read"),
+         SandboxApiArgs, call_sandbox_api, "sandbox.read", INVESTIGATING, "read", evidence=True),
 ]

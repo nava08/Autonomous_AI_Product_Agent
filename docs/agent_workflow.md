@@ -80,21 +80,31 @@ Each tool is a single `Tool(name, description, args_model, handler, permission, 
 | **Code escalation triggers** | fix attempts used up · step budget per turn exceeded · token budget per case exceeded · 3 tool errors in a row · more than 2 reclassifications · requester rejected the fix twice · sandbox rollback failed. The agent may also escalate voluntarily |
 | Conflict (S4) | `update_prd` never edits an agreed item (the DB trigger forbids it). It creates a `conflicted` item + PM approval and notifies both stakeholders |
 
-## 5. `attempt_fix` pipeline: partial-failure handling
-Each attempt runs these stages. The attempt row is created first, and its `status`/`failure_stage` record exactly how far it got.
+## 5. `attempt_fix` pipeline: partial-failure handling (implemented, Stage 3: `app/fix_pipeline.py`)
+Git and SQLite can't share a transaction, so the pipeline uses **checks → recorded intent → sandbox work → one database transaction or verified rollback**, and the database independently forbids an approvable failed attempt.
 
 | # | Stage | On failure |
 |---|---|---|
-| 0 | **Precheck**: fix gate (§4), working tree clean on `main`, no other fix running (lock) | `status=error, failure_stage=precheck`; nothing touched |
-| 1 | **Branch**: `git checkout -b case-<id>-attempt-<n>` from `main` | `error/branch` → rollback |
-| 2 | **Edit**: for each edit, path guard + `old_text` must match **exactly once**; all edits checked before any is written | `error/edit` → rollback (tells the LLM which edit didn't match) |
-| 3 | **Test**: full sandbox suite via safe runner, timeout | Failing tests → `failed/test`; timeout or crash → `error/test`; both → rollback |
-| 4 | **Commit** + diff captured | `error/commit` → rollback |
-| 5 | **Success**: `status=passed`, `pr_status=open`, PR approval for the engineer, case → `awaiting_approval`, then `git checkout main` | — |
+| 0 | **Checks** (process-wide lock held): case `investigating`; latest classification `bug`; evidence valid and from this case; < 2 attempts; no open PR; `sandbox_dirty` not set; edits valid (1–5, ≤ 5,000 chars, only `collections_app/*.py`, path guard, `old_text` matches **exactly once**, final content computed in memory); sandbox on a clean `main`. Also closes attempts left `in_progress` by a crash (`error/interrupted`) | `FixRejected`: nothing changed, **no attempt row** (a malformed edit doesn't use up the attempt limit); recorded in the trace |
+| 1 | **Intent**: `in_progress` attempt row committed | — |
+| 2 | **Branch** `case-<id>-attempt-<n>` | `error/branch` → rollback |
+| 3 | **Edit**: write the precomputed contents, capture the diff | `error/edit` → rollback |
+| 4 | **Test**: full suite, timeout | exit 1 → `failed/test`; timeout / exit 2–5 / can't start → `error/test`; rollback |
+| 5 | **Commit** only the edited files, then back to a clean `main` (the branch stays as the PR) | `error/commit` → rollback |
+| 6 | **Success: one transaction**: attempt `passed` + `pr_status=open` + engineer approval + `awaiting_approval` + engineer notification + audit | if it fails: delete the branch, attempt `error/record`; no PR |
 
-**Rollback** (always in a `finally` block on any non-success): `git checkout -f main` → `git branch -D <branch>` → `git clean -fd` → verify the tree is clean, then set `rolled_back = 1`. If rollback itself fails: `failure_stage=rollback`, settings `sandbox_dirty = true`, further fixes blocked, case escalated; admin "Reset demo" fixes it.
+**Rollback:** `checkout -f main` → `reset --hard <start commit>` → `clean -fd` → delete the branch → **verify** (on `main`, at the start commit, clean, branch gone) → record `failed`/`error` with stage, test output and the attempted diff in one transaction.
+- **2nd failure:** code escalates automatically (ticket + notifications).
+- **Rollback can't be verified:** `error/rollback`, `sandbox_dirty=true`, case escalated, further fixes blocked until an admin reset.
+- **Failure can't be recorded:** the row stays `in_progress` and is closed as `error/interrupted` by the next attempt's checks.
 
-**Never approvable on failure, guaranteed by the DB:** a PR can only exist on a `passed` attempt; a finished outcome is final; a PR approval requires a passed attempt with an open PR on the same case. The success-stage database writes happen in one transaction, so a crash leaves no half-made PR.
+**Why only `collections_app/*.py` is editable:** config changes (such as the S3 calling window) need human approval, and the agent must not edit the tests that judge its own fix.
+
+**Human review** (`app/pr_review.py`, not a tool): the reviewer is loaded from `users` and needs `approval.decide` **and** the approval's role (engineer) or admin.
+- **Approve:** `merge --no-ff`. If the merge fails it's aborted; if recording the approval fails, `main` is reset to the commit before the merge. Then → `awaiting_validation` and the requester is notified.
+- **Reject:** branch deleted, PR closed, → `investigating`.
+
+**Security:** during step 4, agent-written code runs as the backend's OS user, limited only by the safe runner. This is **not OS-level isolation** and is not safe for malicious code; acceptable only for this fictional sandbox.
 
 ## 6. Failure handling
 | Failure | Handling |

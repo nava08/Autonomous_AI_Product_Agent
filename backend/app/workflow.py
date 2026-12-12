@@ -48,3 +48,27 @@ def transition(conn, case_id: int, new_status: str, reason: str, actor: str) -> 
     log_action(conn, actor, "status_changed",
                {"from": old_status, "to": new_status, "reason": reason}, case_id)
     return dict(conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone())
+
+
+def notify_user(conn, user_id: int, case_id: int | None, body: str) -> None:
+    """Simulated messaging: an in-app notification row."""
+    conn.execute("INSERT INTO notifications (case_id, to_user_id, body) VALUES (?, ?, ?)", (case_id, user_id, body))
+
+
+def notify_role(conn, role: str, case_id: int | None, body: str) -> None:
+    for (user_id,) in conn.execute("SELECT id FROM users WHERE role = ?", (role,)).fetchall():
+        notify_user(conn, user_id, case_id, body)
+
+
+def escalate(conn, case_id: int, summary: str, actor: str) -> int:
+    """Hand the case to engineers: status -> escalated, an engineer ticket, notifications.
+    Runs in the caller's transaction. Returns the ticket id."""
+    case = transition(conn, case_id, "escalated", summary[:300], actor)
+    ticket_id = conn.execute(
+        "INSERT INTO tickets (case_id, title, description) VALUES (?, ?, ?)",
+        (case_id, f"[Escalation] case {case_id}: {case['title'][:80]}", summary),
+    ).lastrowid
+    notify_role(conn, "engineer", case_id, f"Case {case_id} escalated to engineering: ticket {ticket_id}.")
+    notify_user(conn, case["requester_id"], case_id, "Your case has been handed to an engineer.")
+    log_action(conn, actor, "case_escalated", {"ticket_id": ticket_id, "summary": summary[:500]}, case_id)
+    return ticket_id

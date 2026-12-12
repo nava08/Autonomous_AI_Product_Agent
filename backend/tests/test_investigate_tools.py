@@ -90,7 +90,8 @@ def test_phase_gate(client, sandbox):
     out = run(ToolContext(case_id, "t", 1, RIYA), "read_logs", pattern="dialer")
     assert out["ok"] is False and "not available while the case is 'gathering'" in out["error"]
     assert [t.name for t in tools_for_status("gathering")] == []
-    assert len(tools_for_status("investigating")) == 5
+    assert {t.name for t in tools_for_status("investigating")} == {
+        "query_sandbox_db", "read_file", "search_code", "read_logs", "call_sandbox_api", "attempt_fix"}
 
 
 def test_initiator_without_case_access_is_denied_and_audited(ctx):

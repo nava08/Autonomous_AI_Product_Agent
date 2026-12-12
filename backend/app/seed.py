@@ -30,7 +30,7 @@ def seed(conn) -> None:
         [(u, n, r, demo_token(u)) for u, n, r in USERS],
     )
 
-    conn.execute("INSERT INTO settings (key, value) VALUES ('force_llm_error', 'false')")
+    conn.execute("INSERT INTO settings (key, value) VALUES ('force_llm_error', 'false'), ('sandbox_dirty', 'false')")
 
     # --- Knowledge base ------------------------------------------------------
     def add_doc(doc_type, title, body, valid_from=None, superseded_by=None) -> int:

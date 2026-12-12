@@ -7,7 +7,7 @@ execute_tool() order of checks:
   4. phase gate                      -> tool allowed in the case's current status
   5. run the handler                 -> which only uses the safety layer
   6. record the step in agent_steps  -> always, success or failure
-Read tools that succeed become evidence, returned to the LLM as 'E<step id>'.
+Successful calls of evidence tools (all read tools, and attempt_fix) are returned to the LLM as 'E<step id>'.
 """
 from dataclasses import dataclass
 
@@ -17,11 +17,11 @@ from app.audit import log_action
 from app.db import get_conn
 from app.permissions import AGENT_ACTOR, AgentNotAuthorized, authorize_agent
 from app.safety import SandboxError
-from app.tools import investigate_tools
+from app.tools import fix_tools, investigate_tools
 from app.tools.base import Tool, ToolError
 from app.trace import record_step
 
-TOOLS: dict[str, Tool] = {t.name: t for t in investigate_tools.TOOLS}
+TOOLS: dict[str, Tool] = {t.name: t for t in investigate_tools.TOOLS + fix_tools.TOOLS}
 
 
 def tools_for_status(status: str) -> list[Tool]:
@@ -54,7 +54,7 @@ def execute_tool(ctx: ToolContext, name: str, raw_args: dict) -> dict:
             authorize_agent(tool.permission, case, ctx.case_id, ctx.initiator)
             if case["status"] not in tool.allowed_statuses:
                 raise ToolError(f"'{name}' is not available while the case is '{case['status']}'")
-            result, summary = tool.handler(args)
+            result, summary = tool.handler(args, ctx)
         except (ValidationError, AgentNotAuthorized, ToolError, SandboxError) as exc:
             error = _short_error(exc)
             if isinstance(exc, AgentNotAuthorized):
@@ -66,7 +66,7 @@ def execute_tool(ctx: ToolContext, name: str, raw_args: dict) -> dict:
                               error=f"internal error ({type(exc).__name__})")
             return {"ok": False, "step_id": step_id, "error": "internal tool error"}
 
-        is_evidence = tool.kind == "read"
+        is_evidence = tool.evidence
         step_id = _record(conn, ctx, name, args.reason, args.model_dump(), ok=True,
                           result=result, excerpt=summary, is_evidence=is_evidence)
         return {"ok": True, "step_id": step_id,

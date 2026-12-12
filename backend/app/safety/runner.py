@@ -29,7 +29,8 @@ PROGRAMS = {
     "git": [GIT],
     "sandbox_cli": [sys.executable, "-m", "collections_app.cli"],
 }
-GIT_SUBCOMMANDS = {"init", "add", "commit", "status", "diff", "log", "rev-parse"}   # Stage 3 adds branch ops
+GIT_SUBCOMMANDS = {"init", "add", "commit", "status", "diff", "log", "rev-parse",
+                   "checkout", "branch", "clean", "reset", "merge"}   # args always built by our code, never by the LLM
 GIT_FORBIDDEN_PREFIXES = ("-c", "-C", "--git-dir", "--work-tree", "--exec-path", "--upload-pack",
                           "--receive-pack", "--config", "--output")
 CLI_COMMANDS = {"dashboard", "payments-on", "can-call"}
