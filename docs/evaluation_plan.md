@@ -1,5 +1,15 @@
 # Evaluation Plan
 
+> **Implemented (Stage 7).** Scenarios live in `backend/eval/scenarios.py` (S1–S5 plus robustness cases X1 known
+> config issue, X2 prompt injection, X3 existing capability). `backend/eval/runner.py` executes them through the same
+> service functions the API uses; checks read the database. `python -m eval.run_eval [--mode live --repeat 3]` writes
+> `docs/eval_results_<mode>.md` and `backend/eval/results/*.json`. Replay mode also runs in the pytest suite
+> (`tests/test_eval_scenarios.py`). Differences from the plan below: scenarios are Python, not YAML, because checks
+> are code; the simulated user gives fixed replies in order; no LLM-as-judge (all checks are deterministic database
+> assertions). Current results: `docs/eval_results_replay.md` (platform regression). The **live** results, which
+> measure the model's judgement, must be produced on a machine that can reach OpenRouter.
+
+
 ## 0. Two layers of testing
 1. **Deterministic tests (pytest, no LLM).** These cover everything the code is responsible for: RBAC, safety guards, the state machine, PRD conflict locking, and the fix pipeline. For S1 and S5, stored patch fixtures (`correct_fix`, `naive_fix`) go through the real branch → test → PR pipeline, and the outcome is always the same.
 2. **Agent evaluation (needs an LLM).** The scenario runner below checks the *AI's decisions*. Until an API key exists, it runs against the Replay provider with hand-written recordings, which proves the plumbing works but not the AI's quality. Every live run is exported as a recording, so it can be **replayed deterministically** as a regression test after code changes.
