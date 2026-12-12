@@ -34,6 +34,8 @@ Settings live in **`.env` in the project root** (`credresolve-agent/.env`). Git 
 | `LLM_APP_TITLE`, `LLM_APP_URL` | optional OpenRouter attribution headers |
 
 Check it without revealing the key: `cd backend && python -m app.config` (shows `"api_key": "set"` or `"missing"`).
+Live check (3 small requests: key accepted? model listed? one real tool call?): `cd backend && python -m scripts.llm_smoke_test`. Prints `RESULT: PASS/FAIL`; all output is redacted.
+Selected model: `anthropic/claude-haiku-5.5` (tool calling, low cost). Fallback if tool calling proves unreliable: `anthropic/claude-sonnet-5.5`.
 Real environment variables override `.env`. Tests always clear all `LLM_*` variables, so they never use your key.
 **Status:** configuration only. The OpenRouter adapter that sends requests is part of Stage 4.
 
