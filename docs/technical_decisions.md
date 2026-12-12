@@ -1,0 +1,88 @@
+# Technical Decisions (decision log, v0 — proposed, not implemented)
+
+Format: **Why needed · Why not simpler · How · Interview point**
+
+## TD-1 Single agent with tool calling (rejected: multi-agent, LangGraph/CrewAI)
+- **Why:** The assignment requires dynamic decisions and tool calling.
+- **Why not simpler (a fixed if/else pipeline):** It breaks the "not hardcoded" requirement and can't adapt (S3 reclassification).
+- **Why not more complex (multi-agent):** More prompts, more failure points, and harder to debug or explain. One agent with mode-specific prompts covers bug and PM work.
+- **How:** `agent.py` holds `run_turn()` with a loop over the provider's native tool-calling API. Tools are plain Python functions plus JSON schemas.
+- **Interview:** Know the loop, `MAX_STEPS`, and how the tool result goes back into context.
+
+## TD-2 State machine as guardrail
+- **Why:** Gives predictability, approvals and auditability.
+- **Why not let the LLM do anything:** It could create a PR before tests or skip approvals.
+- **How:** A dict `ALLOWED_TOOLS[status]` and `TRANSITIONS`, checked in `execute_tool()`.
+- **Interview:** "LLM proposes, code disposes." Be ready to modify a workflow live by editing this dict.
+
+## TD-3 SQLite (rejected: Postgres, vector DB)
+- **Why:** Persistent state, history and audit are needed.
+- **Why not in-memory/JSON:** No queries or concurrency safety, and lost on restart.
+- **Why not Postgres:** Unneeded for a demo. Switching later is low cost (plain SQL).
+- **How:** `sqlite3` with hand-written SQL in `db.py`, WAL mode.
+- **Interview:** Know the schema and why versions and the audit log are append-only.
+
+## TD-4 Keyword search (SQLite FTS5) instead of embeddings
+- **Why:** Knowledge retrieval and duplicate detection.
+- **Why not a vector DB:** The corpus is small (tens of docs). FTS plus LLM judgement on the top-k is enough, explainable and free.
+- **How:** `knowledge_fts` virtual table, BM25 ranking, top 5 into the prompt. Rows with `superseded_by` are excluded or flagged as outdated.
+- **Interview:** Limitation: synonyms ("dialer" vs "calling"). Mitigation: the LLM rewrites the query. Embeddings would be the upgrade path.
+
+## TD-5 Structured `case_facts` memory
+- **Why:** Avoid redundant questions and keep prompts small across sessions.
+- **Why not full chat history:** Grows without limit, costly, and the LLM still re-asks.
+- **How:** `record_fact` tool. Facts are listed at the top of each prompt. Only the last N messages are included.
+- **Interview:** This is context management.
+
+## TD-6 Sandbox app with real git, pytest and logs
+- **Why:** The assignment needs real reproduction, fix and test steps, and forbids production changes.
+- **Why not mocked tool outputs:** That would be a scripted demo, which the evaluators explicitly reject.
+- **How:** `sandbox_template/` folder holding a ~300-line Python "Collections" package with a CLI, seeded bugs, logs, `sandbox.db` and tests. Fixes go on `git` branches. Tests run via `subprocess` with a timeout.
+- **Interview:** Safety: path allow-list, read-only DB connection, SELECT-only check, no merge tool.
+
+## TD-7 Versioned PRD + locked agreed items
+- **Why:** S4 and "don't lose agreed decisions".
+- **Why not a single editable PRD text:** Silent overwrites and no diff.
+- **How:** `prd_versions` plus `requirement_items` with status. Updating an agreed item creates a conflict.
+
+## TD-8 Simple RBAC (4 roles, seeded users, token header)
+- **Why:** Required, and approvals need identity.
+- **Why not OAuth/SSO:** Out of scope for 7 days.
+- **How:** `ROLE_PERMISSIONS` dict, checked in the API and tool executor. A UI dropdown switches the demo user.
+
+## TD-9 Observability via own tables
+- **Why:** Audit, cost and latency requirements.
+- **Why not LangSmith/Datadog:** Extra dependency. Tables are enough and are queryable in the UI.
+- **How:** `audit_log` and `llm_calls`, written inside `execute_tool()` and `llm()`.
+
+## TD-10 Follow-ups via periodic job
+- **How:** A background asyncio task (or an admin "run follow-ups" button) every N min finds cases waiting more than X on approval, tickets or validation, then calls `run_turn` with a system event. The agent decides whether to nudge, update the requester or escalate.
+- **Why not Celery/queues:** One process is enough.
+
+## Revisions after Phase 1 review (approved decisions)
+- **D-1 Provider interface.** `LLMProvider.chat(messages, tools) -> LLMResponse(text, tool_calls, usage)`. The agent only knows this interface. Implementations: `NotConfiguredProvider` (clear error), `ScriptedProvider` (tests only), and a real adapter later. *Why:* adding an API key later changes one file, not the agent.
+- **D-2** Plain `sqlite3` + `schema.sql`. **D-3** Two deterministic seeded bugs. **D-4** Fictional 08:00–19:00 rule. **D-5** Manual "Run follow-ups" action (TD-10 scheduler removed). **D-6** Local git + DB PR records. **D-7** Deployment deferred. **D-8** React + Vite, 4 screens, no router library.
+
+## TD-11 Sandbox safety layer
+- **Path guard:** `resolve()` every path, reject anything outside `SANDBOX_ROOT` (including `..` and symlink escapes), allow-list file types (`.py .json .log .md`), size limit.
+- **Safe runner:** `subprocess.run([...], shell=False, cwd=SANDBOX_ROOT, timeout=30, env=minimal)`. Only allow-listed commands (`pytest`, a fixed set of `git` subcommands, the sandbox CLI). Output truncated.
+- **SQL guard:** layered protections. The keyword check is only a fast first filter, not the protection:
+  1. **Read-only connection:** `sqlite3.connect("file:<sandbox.db>?mode=ro", uri=True)` plus `PRAGMA query_only = ON`. SQLite itself refuses any write.
+  2. **Authorizer callback:** `conn.set_authorizer()` allows only `SQLITE_SELECT`, `SQLITE_READ` and `SQLITE_FUNCTION`. It denies ATTACH, PRAGMA, INSERT/UPDATE/DELETE, CREATE/DROP and transactions, even if they're hidden inside a CTE.
+  3. **Single statement:** reject if `;` appears anywhere other than as one trailing character. Python's `execute()` also refuses multiple statements, which is a second line of defence.
+  4. **Limits:** max SQL length 2,000 chars; the result is read with `fetchmany(200)`; a `set_progress_handler` aborts queries after a fixed number of steps (stops runaway joins); values are truncated in the tool output.
+  5. **Separate database file:** the agent's connection can only open `sandbox.db`, never `app.db`.
+- **Interview:** This is defence in depth, not real isolation. No container. Listed as a known limitation.
+
+## TD-12 Deterministic S1/S5 tests
+- Bugs are seeded in fixed code with fixed data. Patch fixtures go through the real pipeline, so pytest asserts the exact outcome: the S1 correct fix passes; the S5 naive fix fails then escalates; the S5 correct fix passes.
+
+## Recommended stack
+| Layer | Choice |
+|---|---|
+| Backend | Python 3.11, FastAPI, `sqlite3` |
+| LLM | Provider interface. Adapter chosen when a key exists |
+| Frontend | React + Vite, plain CSS, `fetch` |
+| Sandbox | Python mini-app (CLI, no server) + pytest + git |
+| Eval | Python script + YAML cases (`pyyaml`) |
+| Deploy | Deferred |
