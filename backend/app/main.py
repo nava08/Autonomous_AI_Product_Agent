@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import config
-from app.routes import approvals, audit, cases, users
+from app.routes import approvals, audit, cases, prds, tickets, users
 from app.seed import ensure_seeded
 
 
@@ -19,6 +19,8 @@ app.include_router(users.router)
 app.include_router(cases.router)
 app.include_router(audit.router)
 app.include_router(approvals.router)
+app.include_router(prds.router)
+app.include_router(tickets.router)
 
 
 @app.get("/api/health")

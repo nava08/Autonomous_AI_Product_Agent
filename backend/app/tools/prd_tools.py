@@ -210,6 +210,55 @@ def raise_requirement_conflict(args: RaiseConflictArgs, ctx):
             f"conflict on {original['item_key']} raised; PM decision #{approval_id} pending")
 
 
+class TicketSpec(_Strict):
+    title: str = Field(min_length=5, max_length=120)
+    description: str = Field(min_length=10, max_length=2000)
+    requirement_refs: list[str] = Field(min_length=1, max_length=10, description="Agreed requirement keys, e.g. ['R1'].")
+    acceptance_criteria_ids: list[str] = Field(default_factory=list, max_length=10, description="e.g. ['AC1'].")
+    depends_on: int | None = Field(default=None, ge=0, description="0-based index of an EARLIER ticket in this list.")
+
+
+class CreateTicketsArgs(ToolArgs):
+    tickets: list[TicketSpec] = Field(min_length=1, max_length=10)
+
+
+def create_tickets(args: CreateTicketsArgs, ctx):
+    """Engineering tickets for the APPROVED, CURRENT PRD version. Every agreed requirement must be covered."""
+    with get_conn() as conn:
+        prd = prd_rules.get_prd(conn, ctx.case_id)
+        if prd is None or prd["status"] != "approved" or prd["approved_version"] != prd["current_version"]:
+            raise ToolError("tickets need an approved PRD; the current PRD version is not approved yet")
+        version = prd["approved_version"]
+        if conn.execute("SELECT 1 FROM tickets WHERE case_id = ? AND prd_version = ?", (ctx.case_id, version)).fetchone():
+            raise ToolError(f"tickets for PRD version {version} already exist")
+        agreed = {i["item_key"] for i in prd_rules.items(conn, prd["id"], ("agreed",))}
+        ac_ids = {ac["id"] for ac in prd_rules.sections_of(prd).get("acceptance_criteria", [])}
+        covered = set()
+        for n, ticket in enumerate(args.tickets):
+            refs = {r.upper() for r in ticket.requirement_refs}
+            if refs - agreed:
+                raise ToolError(f"ticket {n}: {sorted(refs - agreed)} are not agreed requirements")
+            if set(ticket.acceptance_criteria_ids) - ac_ids:
+                raise ToolError(f"ticket {n}: unknown acceptance criteria {sorted(set(ticket.acceptance_criteria_ids) - ac_ids)}")
+            if ticket.depends_on is not None and ticket.depends_on >= n:
+                raise ToolError(f"ticket {n}: depends_on must point to an earlier ticket")
+            covered |= refs
+        if agreed - covered:
+            raise ToolError(f"every agreed requirement needs a ticket; uncovered: {sorted(agreed - covered)}")
+        ids = []
+        for ticket in args.tickets:
+            blocker = ids[ticket.depends_on] if ticket.depends_on is not None else None
+            ids.append(conn.execute(
+                """INSERT INTO tickets (case_id, title, description, status, blocked_by_id, requirement_refs,
+                                        acceptance_criteria, prd_version, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (ctx.case_id, ticket.title, ticket.description, "blocked" if blocker else "open", blocker,
+                 json.dumps(sorted({r.upper() for r in ticket.requirement_refs})),
+                 json.dumps(ticket.acceptance_criteria_ids), version, AGENT_ACTOR)).lastrowid)
+        notify_role(conn, "engineer", ctx.case_id, f"{len(ids)} new ticket(s) for case {ctx.case_id} (PRD v{version}).")
+        log_action(conn, AGENT_ACTOR, "tickets_created", {"ticket_ids": ids, "prd_version": version}, ctx.case_id)
+    return {"ticket_ids": ids, "prd_version": version}, f"created {len(ids)} ticket(s) for PRD v{version}"
+
+
 DEFINING = frozenset({"defining_requirements"})
 TOOLS = [
     Tool("update_prd", "Create or update the PRD incrementally. Only the sections you send are replaced. Add "
@@ -224,4 +273,7 @@ TOOLS = [
          "editing agreed requirements.",
          RaiseConflictArgs, raise_requirement_conflict, "prd.draft",
          frozenset({"defining_requirements", "awaiting_approval", "in_delivery"}), "write"),
+    Tool("create_tickets", "After PRD approval: create engineering tickets. Each references agreed requirement keys "
+         "(R#) and acceptance criteria (AC#); together they must cover every agreed requirement.",
+         CreateTicketsArgs, create_tickets, "ticket.create", frozenset({"in_delivery"}), "write"),
 ]

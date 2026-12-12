@@ -44,7 +44,9 @@ PHASES = {
                              "change one, use raise_requirement_conflict.",
     "awaiting_approval": "PHASE: waiting for a human decision (PR, PRD or reclassification). Answer questions, keep "
                          "the user informed, and do not act as if it were approved.",
-    "in_delivery": "PHASE: work is being delivered by engineers. Keep the requester informed.",
+    "in_delivery": "PHASE: delivery. If the approved PRD has no tickets yet, create them with create_tickets "
+                   "(small, testable tickets that reference agreed requirements R# and acceptance criteria AC#, "
+                   "covering every agreed requirement; use depends_on for order). Then keep the requester informed.",
     "awaiting_validation": "PHASE: a fix was delivered. Ask the requester to confirm it solves the original problem.",
     "escalated": "PHASE: escalated to an engineer. Summarise status for the user; do not attempt fixes.",
 }
