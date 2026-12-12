@@ -4,15 +4,20 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import config
+from app.routes import audit, cases, users
+from app.seed import ensure_seeded
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Runs once when the server starts.
+    ensure_seeded()  # create tables, and seed demo data if the database is empty
     yield
 
 
 app = FastAPI(title="CredResolve AI Agent", lifespan=lifespan)
+app.include_router(users.router)
+app.include_router(cases.router)
+app.include_router(audit.router)
 
 
 @app.get("/api/health")
