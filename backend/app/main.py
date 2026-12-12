@@ -2,9 +2,10 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from app import config
-from app.routes import admin, approvals, audit, cases, prds, tickets, users
+from app.routes import admin, approvals, audit, cases, notifications, prds, tickets, users
 from app.seed import ensure_seeded
 
 
@@ -22,8 +23,18 @@ app.include_router(approvals.router)
 app.include_router(prds.router)
 app.include_router(tickets.router)
 app.include_router(admin.router)
+app.include_router(notifications.router)
 
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "llm_configured": config.llm_configured()}
+    settings = config.llm_settings()
+    configured = settings.is_configured()
+    return {"status": "ok", "llm_configured": configured, "llm_model": settings.model if configured else None}
+
+
+# Serve the built React app (frontend/dist) from the same server, if it has been built.
+# Mounted last, so every /api route above takes precedence.
+UI_DIST = config.PROJECT_ROOT / "frontend" / "dist"
+if UI_DIST.exists():
+    app.mount("/", StaticFiles(directory=UI_DIST, html=True), name="ui")

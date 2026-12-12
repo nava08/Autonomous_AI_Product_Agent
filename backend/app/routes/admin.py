@@ -19,3 +19,13 @@ def run_followups_endpoint(body: FollowupRun | None = None, user: dict = Depends
         return run_followups(user_actor(user), now=body.now if body else None)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
+
+
+@router.post("/reset-demo")
+def reset_demo(user: dict = Depends(require("admin.manage"))):
+    """Fresh demo: re-create app.db with seed data and a clean sandbox repo (also clears sandbox_dirty)."""
+    from app.sandbox_ops import reset_sandbox
+    from app.seed import reset_database
+    reset_database()
+    reset_sandbox()
+    return {"status": "reset"}
