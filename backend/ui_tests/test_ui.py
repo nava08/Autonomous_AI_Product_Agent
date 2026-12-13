@@ -54,7 +54,7 @@ def server():
 @pytest.fixture(scope="module")
 def browser():
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=CHROME, headless=True, args=["--no-sandbox"])
+        b = p.chromium.launch(headless=True, args=["--no-sandbox"])
         yield b
         b.close()
 
